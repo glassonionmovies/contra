@@ -1,0 +1,8 @@
+owner,account_name,tx_date,tx_type,ticker,shares,price_per_share,fees,cash_impact,notes
+Mudit,Mudit Individual Brokerage,2026-02-18,SELL,AAPL,40,224.00,0.00,8960.00,Trimmed long-term AAPL lot
+Aditi,Aditi Individual Brokerage,2026-04-22,SELL,TSLA,30,213.67,0.00,6410.00,Short-term loss harvest
+Mudit,Mudit Individual Brokerage,2026-07-15,SELL,MSFT,25,433.00,0.00,10825.00,Long-term profit taking
+Aditi,Aditi Individual Brokerage,2026-07-02,BUY,NVDA,15,142.00,0.00,-2130.00,Triggers 30-day cross-account wash window on Mudit NVDA
+Mudit,Mudit Individual Brokerage,2026-09-15,DIVIDEND,VTI,0,0.00,0.00,182.40,Q3 VTI distribution
+Mudit,Mudit High-Yield Cash Reserve,2026-10-01,TRANSFER_IN,,0,0.00,0.00,5000.00,ACH deposit from checking
+Aditi,Aditi Individual Brokerage,2026-11-10,MARGIN_DRAW,,0,0.00,0.00,-3500.00,Short-term margin liquidity draw

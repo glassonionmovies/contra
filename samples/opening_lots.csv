@@ -1,0 +1,19 @@
+owner,account_name,category,ticker,shares,purchase_date,cost_basis_per_share,cash_balance
+Mudit,Mudit Employer 401(k),Retirement,VOO,240,2021-04-15,382.00,4250.00
+Mudit,Mudit Employer 401(k),Retirement,VXUS,410,2022-09-10,54.10,0.00
+Mudit,Mudit Employer 401(k),Retirement,BND,220,2024-02-20,71.80,0.00
+Mudit,Mudit Individual Brokerage,Non-Retirement,VTI,185,2023-06-12,218.50,11800.00
+Mudit,Mudit Individual Brokerage,Non-Retirement,AAPL,90,2024-01-18,186.40,0.00
+Mudit,Mudit Individual Brokerage,Non-Retirement,NVDA,120,2026-06-14,149.80,0.00
+Mudit,Mudit High-Yield Cash Reserve,Non-Retirement,CASH,0,2026-01-01,0.00,48500.00
+Mudit,Mudit Rollover IRA,Retirement,SCHD,310,2022-05-19,74.20,1950.00
+Aditi,Aditi Roth IRA,Retirement,QQQM,145,2022-11-08,118.20,2150.00
+Aditi,Aditi Roth IRA,Retirement,SCHD,260,2023-08-22,73.40,0.00
+Aditi,Aditi Individual Brokerage,Non-Retirement,MSFT,65,2023-03-14,274.00,8400.00
+Aditi,Aditi Individual Brokerage,Non-Retirement,VTI,110,2025-03-10,268.00,0.00
+Aditi,Aditi Individual Brokerage,Non-Retirement,ARKK,150,2026-04-02,62.90,0.00
+Aditi,Aditi Household Cash Reserve,Non-Retirement,CASH,0,2026-01-01,0.00,32400.00
+Arth,Arth 529 College Savings,Education,VTI,140,2019-09-01,151.20,3800.00
+Arth,Arth 529 College Savings,Education,BND,180,2025-08-15,72.10,0.00
+Arth,Arth UTMA Custodial Brokerage,Education,VOO,32,2021-12-20,422.50,2950.00
+Arth,Arth UTMA Custodial Brokerage,Education,AAPL,35,2023-07-11,189.00,0.00
