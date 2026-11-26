@@ -1,0 +1,12 @@
+node_modules/
+dist/
+build/
+.DS_Store
+*.db
+*.sqlite
+*.sqlite3
+*encrypted*.json
+.env
+.env.*
+ios/App/Pods/
+android/.gradle/
