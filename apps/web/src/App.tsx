@@ -5,7 +5,9 @@
 import { useState } from 'react';
 import { ContraProvider, useContra } from './db/store';
 import { AccountsSection } from './components/AccountsSection';
+import { ActionsSection, computeActionItems } from './components/ActionsSection';
 import { AssetDonut, HouseholdBars } from './components/charts/AllocationCharts';
+import { EquitiesSection } from './components/EquitiesSection';
 import { HistoryChart } from './components/charts/HistoryChart';
 import { Header, StatusBadges } from './components/Header';
 import { IngestModal } from './components/ingest/IngestModal';
@@ -14,9 +16,10 @@ import { PriceAlertBanner } from './components/PriceAlertBanner';
 import { EmptyState } from './components/SampleLoader';
 import { TaxSection } from './components/TaxSection';
 import { Badge, Button, Tabs } from './components/ui';
+import { SettingsModal } from './components/SettingsModal';
 import { VaultModal } from './components/VaultModal';
 import { LogoMark } from './components/icons';
-import { summarize } from '@contra/core';
+import { summarize, summarizeEquities } from '@contra/core';
 
 function LockScreen() {
   const { actions, notify } = useContra();
@@ -59,16 +62,19 @@ function Toasts() {
 }
 
 function Dashboard() {
-  const { data, model, filter } = useContra();
+  const { data, model, filter, asOf } = useContra();
   const [ingest, setIngest] = useState(false);
   const [vault, setVault] = useState(false);
-  const [tab, setTab] = useState<'accounts' | 'tax'>('accounts');
+  const [settings, setSettings] = useState(false);
+  const [tab, setTab] = useState<'accounts' | 'equities' | 'tax' | 'actions'>('accounts');
   const tlh = summarize(model, filter).tlh_count;
+  const equityCount = summarizeEquities(model, filter).length;
+  const actionCount = computeActionItems(model, data, filter, asOf).counts.total;
   const empty = data.accounts.length === 0;
 
   return (
     <div className="min-h-dvh pb-16">
-      <Header onIngest={() => setIngest(true)} onVault={() => setVault(true)} />
+      <Header onIngest={() => setIngest(true)} onVault={() => setVault(true)} onSettings={() => setSettings(true)} />
       <main className="mx-auto max-w-[1320px] space-y-5 px-4 py-5 sm:px-6">
         <div className="md:hidden"><StatusBadges /></div>
         {empty ? (
@@ -85,15 +91,25 @@ function Dashboard() {
             </section>
             <section aria-label="Accounts and tax analytics" className="pt-2">
               <Tabs
-                label="Account management"
+                label="Portfolio views"
                 value={tab}
                 onChange={setTab}
                 options={[
                   { value: 'accounts', label: 'Accounts & Holdings' },
+                  { value: 'equities', label: 'Equities', badge: equityCount > 0 ? <Badge tone="indigo">{equityCount}</Badge> : undefined },
                   { value: 'tax', label: 'Tax Harvesting & YTD Trades', badge: tlh > 0 ? <Badge tone="amber">{tlh}</Badge> : undefined },
+                  { value: 'actions', label: 'Actions', badge: actionCount > 0 ? <Badge tone="neg">{actionCount}</Badge> : undefined },
                 ]}
               />
-              {tab === 'accounts' ? <AccountsSection /> : <TaxSection />}
+              {tab === 'accounts' ? (
+                <AccountsSection />
+              ) : tab === 'equities' ? (
+                <EquitiesSection />
+              ) : tab === 'tax' ? (
+                <TaxSection />
+              ) : (
+                <ActionsSection onOpenIngest={() => setIngest(true)} onOpenTax={() => setTab('tax')} />
+              )}
             </section>
             <section aria-label="Portfolio valuation history" className="pt-1">
               <HistoryChart />
@@ -106,6 +122,7 @@ function Dashboard() {
       </main>
       <IngestModal open={ingest} onClose={() => setIngest(false)} />
       <VaultModal open={vault} onClose={() => setVault(false)} />
+      <SettingsModal open={settings} onClose={() => setSettings(false)} />
     </div>
   );
 }

@@ -437,3 +437,68 @@ export function buildMultiOpeningTransactions(
   }
   return txs;
 }
+
+// ----- stock splits ------------------------------------------------------------------------
+
+export interface ParsedSplitRow {
+  ticker: string;
+  split_date: string;
+  ratio: number;
+}
+export interface SplitParseResult {
+  rows: ParsedSplitRow[];
+  errors: string[];
+}
+
+/** Parse numeric ratio (8, 0.005) OR textual forms ("8-for-1", "1-for-200", "3:2", "3/2"). */
+export function parseSplitRatio(v: unknown): number | null {
+  const n = parseNumber(v);
+  if (n !== null) return n > 0 ? n : null;
+  if (typeof v !== 'string') return null;
+  const s = v.trim().toLowerCase();
+  const m = /^([\d.]+)\s*(?:-?\s*for\s*-?|[:/])\s*([\d.]+)$/.exec(s);
+  if (!m) return null;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0 || b <= 0) return null;
+  return a / b;
+}
+
+/** CSV/JSON: ticker,split_date,ratio (accepts 8, 0.005, "8-for-1", "1-for-200"). */
+export function parseSplitsInput(text: string): SplitParseResult {
+  const rows: ParsedSplitRow[] = [];
+  const errors: string[] = [];
+  const t = stripFences(text);
+  if (!t) return { rows, errors };
+  const push = (tickerV: unknown, dateV: unknown, ratioV: unknown, label: string) => {
+    const ticker = typeof tickerV === 'string' ? tickerV.trim().toUpperCase() : '';
+    const split_date = parseDateLoose(dateV);
+    const ratio = parseSplitRatio(ratioV);
+    if (!ticker) return void errors.push(`${label}: missing ticker`);
+    if (!split_date) return void errors.push(`${label}: invalid split_date "${String(dateV ?? '')}"`);
+    if (ratio === null || ratio <= 0) return void errors.push(`${label}: invalid ratio "${String(ratioV ?? '')}"`);
+    rows.push({ ticker, split_date, ratio });
+  };
+  try {
+    if (t.startsWith('[') || t.startsWith('{')) {
+      parseRecords(t, ['splits', 'data', 'rows']).forEach((r, i) =>
+        push(pick(r, ['ticker', 'symbol']), pick(r, ['split_date', 'date', 'effective_date']), pick(r, ['ratio', 'split_ratio', 'multiplier']), `Row ${i + 1}`),
+      );
+    } else {
+      const cells = parseDelimited(t);
+      const head = cells[0].map(normKey);
+      const hasHeader = head.some((h) => ['ticker', 'symbol', 'split_date', 'ratio'].includes(h));
+      if (hasHeader) {
+        parseRecords(t).forEach((r, i) =>
+          push(pick(r, ['ticker', 'symbol']), pick(r, ['split_date', 'date', 'effective_date']), pick(r, ['ratio', 'split_ratio', 'multiplier']), `Row ${i + 1}`),
+        );
+      } else {
+        cells.forEach((c, i) => push(c[0], c[1], c[2], `Row ${i + 1}`));
+      }
+    }
+  } catch (e) {
+    errors.push(`Could not parse input: ${(e as Error).message}`);
+  }
+  const uniq = new Map(rows.map((r) => [`${r.ticker}|${r.split_date}`, r] as const));
+  return { rows: [...uniq.values()], errors };
+}

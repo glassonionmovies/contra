@@ -27,8 +27,24 @@ function sqlJsWasm(): Plugin {
   };
 }
 
+/** Inject strict `connect-src 'none'` CSP in production; allow local HMR websocket in dev. */
+function cspMeta(): Plugin {
+  let isBuild = false;
+  return {
+    name: 'contra:csp-meta',
+    configResolved(cfg) {
+      isBuild = cfg.command === 'build';
+    },
+    transformIndexHtml(html) {
+      const connectSrc = isBuild ? "'none'" : "'self' ws://127.0.0.1:* http://127.0.0.1:* ws://localhost:* http://localhost:*";
+      const csp = `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'${isBuild ? '' : " 'unsafe-inline'"}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src ${connectSrc}; object-src 'none'; base-uri 'self'; form-action 'none'`;
+      return html.replace('<!-- CSP_META -->', `<meta http-equiv="Content-Security-Policy" content="${csp}" />`);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), sqlJsWasm()],
+  plugins: [react(), tailwindcss(), sqlJsWasm(), cspMeta()],
   build: { chunkSizeWarningLimit: 2500, target: 'es2022' },
   server: { host: '127.0.0.1', port: 5173 },
 });

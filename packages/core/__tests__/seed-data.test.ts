@@ -2,7 +2,7 @@
  * seed-data.test.ts — The built-in demo household has every scenario the dashboard must showcase.
  */
 import { describe, expect, it } from 'vitest';
-import { buildSeedDataset, computePortfolio, summarize, previewIngestion, SEED_TRANSACTIONS_RAW } from '../src';
+import { buildSeedDataset, computePortfolio, summarize, summarizeEquities, previewIngestion, SEED_TRANSACTIONS_RAW } from '../src';
 
 const seed = buildSeedDataset();
 const model = computePortfolio(seed.accounts, seed.transactions, seed.prices, seed.asOf);
@@ -61,5 +61,14 @@ describe('seed dataset', () => {
   it('is idempotent on re-ingest', () => {
     const p = previewIngestion(SEED_TRANSACTIONS_RAW.map((tx) => ({ tx, errors: [] })), new Set(seed.transactions.map((t) => t.tx_fingerprint)));
     expect(p.every((r) => r.status === 'SKIP_DUPLICATE')).toBe(true);
+  });
+
+  it('aggregates equities across accounts with weights summing to 100%', () => {
+    const eq = summarizeEquities(model, ALL);
+    expect(eq.length).toBeGreaterThan(5);
+    expect(eq.reduce((s, e) => s + e.weight, 0)).toBeCloseTo(100, 1);
+    const vti = eq.find((e) => e.ticker === 'VTI')!;
+    expect(vti.account_count).toBeGreaterThan(2);
+    expect(vti.by_tax_treatment.TAX_FREE + vti.by_tax_treatment.PRE_TAX + vti.by_tax_treatment.TAXABLE).toBeCloseTo(vti.market_value, 2);
   });
 });

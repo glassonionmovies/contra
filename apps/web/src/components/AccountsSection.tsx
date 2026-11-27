@@ -1,4 +1,4 @@
-/**
+11/**
  * components/AccountsSection.tsx — Section B "Accounts & Holdings": sortable compact account list
  * (default) with a List / Cards toggle, allocation bars, margin badges and TLH indicators.
  * Clicking an account opens the slide-over AccountDrawer.
@@ -12,7 +12,7 @@ import { AccountDrawer } from './AccountDrawer';
 import { IconSort } from './icons';
 import { Badge, Card, Empty, Segmented } from './ui';
 
-type SortKey = 'name' | 'owner' | 'category' | 'equities' | 'unrealized_gl' | 'lot_count';
+type SortKey = 'name' | 'owner' | 'category' | 'net_value' | 'unrealized_gl' | 'lot_count';
 
 export function AllocBar({ eq, cash, margin }: { eq: number; cash: number; margin: number }) {
   const c = Math.max(cash, 0);
@@ -44,7 +44,7 @@ function Flags({ a }: { a: AccountSummary }) {
 export function AccountsSection() {
   const { model, data, filter } = useContra();
   const [view, setView] = useState<'list' | 'cards'>('list');
-  const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'equities', dir: 'desc' });
+  const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'net_value', dir: 'desc' });
   const [open, setOpen] = useState<string | null>(null);
 
   const rows = useMemo(() => {
@@ -88,7 +88,7 @@ export function AccountsSection() {
                   {th('name', 'Account')}
                   {th('owner', 'Owner', 'hidden md:table-cell')}
                   {th('category', 'Type', 'hidden md:table-cell')}
-                  {th('equities', 'Market Value', '', false)}
+                  {th('net_value', 'Net Value', '', false)}
                   {th('unrealized_gl', 'Unrealized G/L')}
                   <th className="th hidden w-40 lg:table-cell">Allocation</th>
                   {th('lot_count', 'Lots', 'hidden sm:table-cell')}
@@ -107,8 +107,10 @@ export function AccountsSection() {
                     <td className="td hidden md:table-cell">{ownerLabel(a.account.owner)}</td>
                     <td className="td hidden md:table-cell"><Badge tone={CATEGORY_TONE[a.account.category]}>{a.account.category}</Badge></td>
                     <td className="td">
-                      <div className="font-semibold">{usd(a.equities)}</div>
-                      <div className={`text-[11px] ${a.cash < 0 ? 'text-neg' : 'text-muted'}`}>{a.cash < 0 ? 'Margin' : 'Cash'} {usd(a.cash)}</div>
+                      <div className="font-semibold">{usd(a.net_value)}</div>
+                      <div className={`text-[11px] ${a.cash < 0 ? 'text-neg' : 'text-muted'}`}>
+                        Eq {usd(a.equities)} · {a.cash < 0 ? 'Margin' : 'Cash'} {usd(a.cash)}
+                      </div>
                     </td>
                     <td className="td">
                       <div className={`font-semibold ${tone(a.unrealized_gl)}`}>{usd(a.unrealized_gl, { sign: true })}</div>

@@ -6,7 +6,7 @@ import { CATEGORIES, OWNERS, type Category, type Owner } from '@contra/core';
 import { useContra } from '../db/store';
 import { fmtDate } from '../lib/format';
 import { ownerLabel } from '../lib/labels';
-import { IconCamera, IconIngest, IconShield, IconVault, LogoMark } from './icons';
+import { IconCamera, IconIngest, IconSettings, IconShield, IconVault, LogoMark } from './icons';
 import { Badge, Button, Segmented } from './ui';
 
 export function StatusBadges() {
@@ -29,7 +29,7 @@ export function StatusBadges() {
   );
 }
 
-export function Header({ onIngest, onVault }: { onIngest: () => void; onVault: () => void }) {
+export function Header({ onIngest, onVault, onSettings }: { onIngest: () => void; onVault: () => void; onSettings: () => void }) {
   const { filter, setFilter, actions, notify, data } = useContra();
   const ownerOpts = [{ value: 'ALL' as const, label: 'All Family' }, ...OWNERS.map((o) => ({ value: o as Owner | 'ALL', label: ownerLabel(o) }))];
   const catOpts = [{ value: 'ALL' as const, label: 'All Categories' }, ...CATEGORIES.map((c) => ({ value: c as Category | 'ALL', label: c }))];
@@ -65,6 +65,9 @@ export function Header({ onIngest, onVault }: { onIngest: () => void; onVault: (
             <Button onClick={onVault} aria-label="Vault and database file">
               <IconVault /> <span className="hidden sm:inline">Vault / .db</span>
               <span className="sm:hidden">Vault</span>
+            </Button>
+            <Button onClick={onSettings} aria-label="Account settings" title="Account settings">
+              <IconSettings /> <span className="hidden lg:inline">Settings</span>
             </Button>
           </div>
         </div>

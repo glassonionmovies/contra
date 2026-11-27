@@ -324,9 +324,48 @@ export function BaselineTab() {
             disabled={!canSeed}
             onClick={() => {
               const targetId = isNew ? actions.addAccount({ owner, category, tax_treatment: taxTreatment, name: name.trim() }) : null;
-              const txs = buildMultiOpeningTransactions(parsed, (raw) => targetId ?? resolveAccount(raw), asOf);
-              const r = commitNewTxs(txs);
-              notify(`Baseline seeded: ${r.n} row${r.n === 1 ? '' : 's'} added${r.skipped ? `, ${r.skipped} duplicate${r.skipped === 1 ? '' : 's'} skipped` : ''}`);
+              const resolve = (raw: string | undefined) => targetId ?? resolveAccount(raw);
+
+              // Aggregate pasted holdings by (account_id, ticker) to persist as current Holdings Truth.
+              const truthTotals = new Map<string, { account_id: string; ticker: string; target_shares: number; as_of_date: string }>();
+              for (const l of parsed.lots) {
+                const aid = resolve(l.account);
+                if (!aid) continue;
+                const tk = l.ticker.toUpperCase();
+                const k = `${aid}|${tk}`;
+                const prev = truthTotals.get(k);
+                truthTotals.set(k, {
+                  account_id: aid,
+                  ticker: tk,
+                  target_shares: Math.round(((prev?.target_shares ?? 0) + l.shares) * 1e6) / 1e6,
+                  as_of_date: asOf,
+                });
+              }
+              if (truthTotals.size > 0) actions.upsertHoldingsTruth([...truthTotals.values()]);
+
+              // Avoid double-counting: only seed OPENING_LOT rows for (account, ticker) pairs that
+              // do NOT already have ledger transactions; existing ones are checked via Holdings Truth -> Actions.
+              const existingPairs = new Set(
+                data.transactions
+                  .filter((t) => t.ticker)
+                  .map((t) => `${t.account_id}|${t.ticker!.toUpperCase()}`),
+              );
+              const existingCashAccts = new Set(data.transactions.map((t) => t.account_id));
+
+              const allTxs = buildMultiOpeningTransactions(parsed, resolve, asOf);
+              const toSeed = allTxs.filter((tx) =>
+                tx.ticker
+                  ? !existingPairs.has(`${tx.account_id}|${tx.ticker.toUpperCase()}`)
+                  : !existingCashAccts.has(tx.account_id),
+              );
+              const heldForTruth = allTxs.length - toSeed.length;
+              const r = toSeed.length > 0 ? commitNewTxs(toSeed) : { n: 0, skipped: 0 };
+
+              const parts: string[] = [];
+              if (r.n > 0) parts.push(`${r.n} opening row${r.n === 1 ? '' : 's'} seeded`);
+              if (truthTotals.size > 0) parts.push(`${truthTotals.size} holding${truthTotals.size === 1 ? '' : 's'} saved as truth`);
+              if (heldForTruth > 0) parts.push(`${heldForTruth} already in ledger (check Actions for any split/transfer mismatch)`);
+              notify(parts.join(' · ') || 'Baseline updated');
               if (targetId) setSel(targetId);
               setText('');
               setAliases({});

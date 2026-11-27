@@ -7,7 +7,8 @@ const usd0Fmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'U
 
 export function usd(n: number, opts: { sign?: boolean; dp?: 0 | 2 } = {}): string {
   const v = Object.is(n, -0) || Math.abs(n) < 0.005 ? 0 : n;
-  const body = (opts.dp === 0 ? usd0Fmt : usdFmt).format(Math.abs(v));
+  const dp = opts.dp ?? (Math.abs(v) >= 1000 ? 0 : 2);
+  const body = (dp === 0 ? usd0Fmt : usdFmt).format(Math.abs(v));
   if (v < 0) return `−${body}`;
   return opts.sign && v > 0 ? `+${body}` : body;
 }

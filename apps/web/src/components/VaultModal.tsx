@@ -1,13 +1,12 @@
 /**
- * components/VaultModal.tsx — "Vault / .db": Load Sample Data, export/import the raw SQLite `.db`,
- * AES-GCM-256 encrypted file export/import, and the encrypted browser (localStorage) vault.
+ * components/VaultModal.tsx — "Vault / .db": export/import the raw SQLite `.db`, AES-GCM-256
+ * encrypted file export/import, and the encrypted browser (localStorage) vault.
  */
 import { useRef, useState } from 'react';
 import { VaultError, isVaultText } from '@contra/core';
 import { isSqliteBytes } from '../db/sqlite';
 import { useContra } from '../db/store';
 import { downloadBytes, fmtDate, readFileBytes } from '../lib/format';
-import { useSampleLoaders } from './SampleLoader';
 import { Badge, Button, Modal } from './ui';
 
 const MIN_PASS = 8;
@@ -24,13 +23,13 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
 
 export function VaultModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { actions, notify, data, hasVault, vaultSavedAt, autosave, dirty } = useContra();
-  const { loadSample, loadDemo } = useSampleLoaders();
   const [pass, setPass] = useState('');
   const [busy, setBusy] = useState(false);
   const [pendingEnc, setPendingEnc] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const stamp = new Date().toISOString().slice(0, 10);
   const passOk = pass.length >= MIN_PASS;
+  const canSaveVault = passOk || autosave;
 
   const run = async (fn: () => Promise<void>, ok: string) => {
     setBusy(true);
@@ -75,33 +74,75 @@ export function VaultModal({ open, onClose }: { open: boolean; onClose: () => vo
           {dirty ? <Badge tone="amber">{autosave ? 'Saving…' : 'Unsaved changes'}</Badge> : <Badge tone="pos">Saved / unchanged</Badge>}
         </div>
 
-        <Section title="Sample data" hint="Ingests samples/opening_lots.csv, transactions_delta.csv and security_prices.csv, then records an initial valuation snapshot. Safe to repeat — duplicates are skipped.">
-          <Button variant="primary" onClick={() => { loadSample(); onClose(); }}>Load Sample Data</Button>
-          <Button variant="ghost" onClick={() => { loadDemo(); onClose(); }}>Load extended demo (10 accounts, 4 snapshots)</Button>
-        </Section>
-
         <Section title="SQLite .db file" hint="Portable binary readable by any SQLite tool. Not encrypted — keep it somewhere private.">
           <Button disabled={busy} onClick={() => downloadBytes(`contra-${stamp}.db`, actions.exportDbBytes(), 'application/vnd.sqlite3')}>Export .db</Button>
           <Button disabled={busy} onClick={() => fileRef.current?.click()}>Import .db / encrypted file…</Button>
           <input ref={fileRef} type="file" accept=".db,.sqlite,.sqlite3,.json,application/json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void onFile(f); }} />
         </Section>
 
-        <Section title="Encryption passphrase" hint={`AES-GCM-256 · PBKDF2-SHA256 · 150,000 iterations. Never stored — lose it and the vault cannot be recovered. Min ${MIN_PASS} characters.`}>
-          <input type="password" autoComplete="new-password" className="input max-w-xs" placeholder="Passphrase" value={pass} onChange={(e) => setPass(e.target.value)} aria-label="Encryption passphrase" />
-          {pendingEnc && (
-            <Button variant="primary" disabled={busy || !pass} onClick={() => run(async () => { await actions.importEncrypted(pendingEnc, pass); setPendingEnc(null); }, 'Decrypted and imported')}>Decrypt &amp; import</Button>
+        <section className="space-y-3 rounded-xl border border-line p-4">
+          <div>
+            <h3 className="text-sm font-bold">AES-GCM-256 Encrypted Vault</h3>
+            <p className="mt-0.5 text-xs text-muted">
+              PBKDF2-SHA256 · 150,000 iterations. Passphrase is never stored — lose it and the vault cannot be recovered.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="password"
+              autoComplete="new-password"
+              className="input max-w-xs"
+              placeholder={`Enter passphrase (min ${MIN_PASS} chars)`}
+              value={pass}
+              onChange={(e) => setPass(e.target.value)}
+              aria-label="Encryption passphrase"
+            />
+            {passOk ? (
+              <Badge tone="pos">Passphrase ready</Badge>
+            ) : autosave ? (
+              <Badge tone="indigo">Vault unlocked (autosave on)</Badge>
+            ) : (
+              <span className="text-xs text-muted">
+                {pass.length > 0 ? `${MIN_PASS - pass.length} more character${MIN_PASS - pass.length === 1 ? '' : 's'} needed` : `Type ≥ ${MIN_PASS} characters to enable saving`}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              disabled={busy || !canSaveVault}
+              onClick={() => run(() => actions.saveVault(pass || undefined), 'Saved to encrypted browser vault')}
+            >
+              {autosave && !passOk ? 'Save to vault now' : 'Save to browser vault'}
+            </Button>
+            <Button
+              disabled={busy || !passOk}
+              onClick={() => run(async () => downloadBytes(`contra-${stamp}.encrypted.json`, await actions.exportEncrypted(pass), 'application/json'), 'Encrypted file exported')}
+            >
+              Encrypt &amp; export file
+            </Button>
+            {pendingEnc && (
+              <Button variant="primary" disabled={busy || !pass} onClick={() => run(async () => { await actions.importEncrypted(pendingEnc, pass); setPendingEnc(null); }, 'Decrypted and imported')}>
+                Decrypt &amp; import
+              </Button>
+            )}
+            {hasVault && (
+              <Button disabled={busy || !pass} onClick={() => confirmReplace() && run(() => actions.unlockVault(pass), 'Loaded from browser vault')}>
+                Load from vault
+              </Button>
+            )}
+            {hasVault && (
+              <Button variant="danger" disabled={busy} onClick={() => window.confirm('Delete the encrypted vault stored in this browser?') && (actions.deleteVault(), notify('Browser vault deleted'))}>
+                Delete vault
+              </Button>
+            )}
+          </div>
+          {hasVault && (
+            <p className="text-[11px] text-muted">
+              Browser vault last saved {vaultSavedAt ? fmtDate(vaultSavedAt.slice(0, 10)) : ''}. {autosave ? 'Autosave is active for this session.' : 'Enter your passphrase to load or overwrite it.'}
+            </p>
           )}
-        </Section>
-
-        <Section title="Encrypted file" hint="Safe to store in Google Drive or iCloud.">
-          <Button disabled={busy || !passOk} onClick={() => run(async () => downloadBytes(`contra-${stamp}.encrypted.json`, await actions.exportEncrypted(pass), 'application/json'), 'Encrypted file exported')}>Encrypt &amp; export</Button>
-        </Section>
-
-        <Section title="Browser vault" hint={hasVault ? `Encrypted copy saved ${vaultSavedAt ? fmtDate(vaultSavedAt.slice(0, 10)) : ''}. ${autosave ? 'Autosave is on for this session.' : 'Unlock it from the lock screen on next load.'}` : 'No vault saved in this browser yet. Saving turns on autosave for this session.'}>
-          <Button variant="primary" disabled={busy || !passOk} onClick={() => run(() => actions.saveVault(pass), 'Saved to encrypted browser vault')}>Save to vault</Button>
-          {hasVault && <Button disabled={busy || !pass} onClick={() => confirmReplace() && run(() => actions.unlockVault(pass), 'Loaded from browser vault')}>Load from vault</Button>}
-          {hasVault && <Button variant="danger" disabled={busy} onClick={() => window.confirm('Delete the encrypted vault stored in this browser?') && (actions.deleteVault(), notify('Browser vault deleted'))}>Delete vault</Button>}
-        </Section>
+        </section>
 
         <Section title="Danger zone">
           <Button variant="danger" disabled={busy || data.accounts.length === 0} onClick={() => window.confirm('Erase every account, transaction, price and snapshot in memory?') && (actions.clearAllData(), notify('All data cleared'))}>Clear all data</Button>

@@ -8,6 +8,7 @@ import {
   buildHoldingsSeedPrompt,
   buildMultiOpeningTransactions,
   buildPricePrompt,
+  buildSplitPrompt,
   buildTransactionPrompt,
   computeFingerprint,
   computePortfolio,
@@ -16,6 +17,7 @@ import {
   nextAvailableFingerprint,
   parseHoldingsInput,
   parsePricesInput,
+  parseSplitsInput,
   parseTransactionsInput,
   previewIngestion,
   reconcileAccount,
@@ -203,5 +205,26 @@ describe('prompt generator', () => {
     expect(txs).toHaveLength(4);
     expect(txs.filter((t) => t.account_id === 'a1')).toHaveLength(2);
     expect(txs.filter((t) => t.account_id === 'a2')).toHaveLength(2);
+  });
+
+  it('split prompt and parser handle forward and reverse splits', () => {
+    const prompt = buildSplitPrompt(['vgt', 'AMZN', 'CHK'], '2020-01-01', '2026-11-27');
+    expect(prompt).toContain('AMZN, CHK, VGT');
+    expect(prompt).toContain('ticker,split_date,ratio');
+    expect(prompt).toContain('2020-01-01');
+
+    const csv = [
+      'ticker,split_date,ratio',
+      'VGT,2026-04-21,8-for-1',
+      'AMZN,2022-06-06,20',
+      'CHK,2020-04-15,1-for-200',
+    ].join('\n');
+    const parsed = parseSplitsInput(csv);
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.rows).toEqual([
+      { ticker: 'VGT', split_date: '2026-04-21', ratio: 8 },
+      { ticker: 'AMZN', split_date: '2022-06-06', ratio: 20 },
+      { ticker: 'CHK', split_date: '2020-04-15', ratio: 0.005 },
+    ]);
   });
 });

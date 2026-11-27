@@ -19,6 +19,35 @@ export const TRANSACTION_CSV_HEADER =
 export const HOLDINGS_CSV_HEADER =
   'account_id,ticker,shares,cost_basis_per_share,acquired_date';
 
+export const SPLIT_CSV_HEADER = 'ticker,split_date,ratio';
+
+export function buildSplitPrompt(
+  tickers: readonly string[],
+  sinceDate: string,
+  asOfDate: string,
+): string {
+  const list = [...new Set(tickers.map((t) => t.toUpperCase()))].sort();
+  return [
+    `List every forward or reverse stock split between ${sinceDate} and ${asOfDate} for these ${list.length} tickers:`,
+    '',
+    list.join(', '),
+    '',
+    'Output RAW CSV only — no commentary, no markdown code fences, no extra columns.',
+    `Header row exactly: ${SPLIT_CSV_HEADER}`,
+    '- ticker: uppercase symbol from the list above',
+    '- split_date: effective/ex-split date, YYYY-MM-DD',
+    '- ratio: total post-split share multiplier as a decimal number (e.g. 8 for 8-for-1, 20 for 20-for-1, 1.5 for 3-for-2, 0.005 for 1-for-200 reverse split). NEVER output (ratio - 1) like 7 or 19.',
+    '',
+    'Omit tickers that had no splits in that date range. If none had splits, output only the header row.',
+    '',
+    'Example rows:',
+    SPLIT_CSV_HEADER,
+    'VGT,2026-04-21,8',
+    'AMZN,2022-06-06,20',
+    'CHK,2020-04-15,0.005',
+  ].join('\n');
+}
+
 export function buildPricePrompt(heldTickers: readonly string[], asOfDate: string): string {
   const list = [...new Set(heldTickers.map((t) => t.toUpperCase()))].sort();
   return [
@@ -94,6 +123,7 @@ export function buildTransactionPrompt(
     '- Subscription / recordkeeping / account fees (GOLD, FEE) -> FEE with -cash_impact.',
     '- Cash deposits (ACH Deposit, DCF debit transfer) -> TRANSFER_IN (+cash_impact). Cash withdrawals / cancelled ACH (ACH CANCEL, negative cash ITRF) -> TRANSFER_OUT (-cash_impact).',
     '- Share transfers: ACATI (ACAT in) -> TRANSFER_IN (ticker, positive shares, cash_impact=0). Share ITRF (e.g. Quantity "500S" with blank amount) -> TRANSFER_OUT (ticker, shares=500 with trailing "S" removed, cash_impact=0).',
+    '- Stock splits (SPL): Robinhood SPL rows list only the ADDITIONAL bonus shares received (e.g. 38 added on 2 held for a 20-for-1 split, or 364.7133 added on 52.0458 held for an 8-for-1 split). For Contra SPLIT, shares MUST be the TOTAL post-split multiplier ratio = (held + added) / held (e.g. 20 for 20-for-1, 8 for 8-for-1 — NEVER 19 or 7!), with price_per_share=0 and cash_impact=0.',
     '',
     'Example rows:',
     TRANSACTION_CSV_HEADER,

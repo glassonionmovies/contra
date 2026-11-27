@@ -8,9 +8,13 @@ import wasmBase64 from 'virtual:sqljs-wasm';
 import schemaSql from '@contra/core/schema.sql?raw';
 import {
   base64ToBytes,
+  computeFingerprint,
+  fixed2,
+  fixed6,
   inferTaxTreatment,
   type Account,
   type Category,
+  type Owner,
   type SecurityPrice,
   type TaxTreatment,
   type Transaction,
@@ -76,11 +80,19 @@ function rows<T>(db: Database, sql: string): T[] {
   return values.map((v) => Object.fromEntries(columns.map((c, i) => [c, v[i]])) as T);
 }
 
+export interface HoldingTruth {
+  account_id: string;
+  ticker: string;
+  target_shares: number;
+  as_of_date: string;
+}
+
 export interface DbData {
   accounts: Account[];
   transactions: Transaction[];
   prices: SecurityPrice[];
   snapshots: ValuationSnapshot[];
+  holdingsTruth: HoldingTruth[];
 }
 
 export function readAll(db: Database): DbData {
@@ -95,6 +107,10 @@ export function readAll(db: Database): DbData {
     snapshots: rows<ValuationSnapshot>(
       db,
       'SELECT snap_date, owner, category, cash, equities FROM valuation_snapshots ORDER BY snap_date',
+    ),
+    holdingsTruth: rows<HoldingTruth>(
+      db,
+      'SELECT account_id, ticker, target_shares, as_of_date FROM holdings_truth ORDER BY account_id, ticker',
     ),
   };
 }
@@ -116,6 +132,80 @@ export function insertAccounts(db: Database, accounts: readonly Account[]): numb
 export function updateAccountTaxTreatment(db: Database, accountId: string, taxTreatment: TaxTreatment): void {
   const st = db.prepare('UPDATE accounts SET tax_treatment = ? WHERE id = ?');
   st.run([taxTreatment, accountId]);
+  st.free();
+}
+
+export interface AccountPatch {
+  id: string;
+  name: string;
+  owner: Owner;
+  category: Category;
+  tax_treatment: TaxTreatment;
+  notes: string | null;
+}
+
+/**
+ * Update an account's metadata and optionally rename its primary key (`id`).
+ * When `id` changes, migrates all `transactions.account_id` references and recomputes their
+ * deterministic `tx_fingerprint` so future overlapping imports still deduplicate cleanly and
+ * the old key can be reused for a separate account without colliding.
+ */
+export function updateAccount(db: Database, oldId: string, patch: AccountPatch): void {
+  const newId = patch.id.trim();
+  const newName = patch.name.trim();
+  if (!newId) throw new Error('Account key cannot be empty.');
+  if (!newName) throw new Error('Account name cannot be empty.');
+
+  const all = readAll(db);
+  if (newId !== oldId && all.accounts.some((a) => a.id === newId)) {
+    throw new Error(`Account key "${newId}" is already in use.`);
+  }
+
+  if (newId === oldId) {
+    const st = db.prepare(
+      'UPDATE accounts SET name = ?, owner = ?, category = ?, tax_treatment = ?, notes = ? WHERE id = ?',
+    );
+    st.run([newName, patch.owner, patch.category, patch.tax_treatment, patch.notes, oldId]);
+    st.free();
+    return;
+  }
+
+  // Recompute deterministic fingerprints under the new account_id before mutating.
+  const acctTxs = all.transactions.filter((t) => t.account_id === oldId);
+  const seqMap = new Map<string, number>();
+  const rehashed = acctTxs.map((t) => {
+    const updated = { ...t, account_id: newId };
+    const k = `${updated.account_id}|${updated.tx_date}|${updated.tx_type}|${(updated.ticker ?? '').toUpperCase()}|${fixed6(updated.shares)}|${fixed2(updated.cash_impact)}`;
+    const seq = seqMap.get(k) ?? 0;
+    seqMap.set(k, seq + 1);
+    return { id: t.id, fingerprint: computeFingerprint(updated, seq) };
+  });
+
+  db.run('PRAGMA foreign_keys = OFF;');
+  db.run('BEGIN TRANSACTION;');
+  try {
+    const stAcct = db.prepare(
+      'UPDATE accounts SET id = ?, name = ?, owner = ?, category = ?, tax_treatment = ?, notes = ? WHERE id = ?',
+    );
+    stAcct.run([newId, newName, patch.owner, patch.category, patch.tax_treatment, patch.notes, oldId]);
+    stAcct.free();
+
+    const stTx = db.prepare('UPDATE transactions SET account_id = ?, tx_fingerprint = ? WHERE id = ?');
+    for (const r of rehashed) stTx.run([newId, r.fingerprint, r.id]);
+    stTx.free();
+
+    db.run('COMMIT;');
+  } catch (e) {
+    db.run('ROLLBACK;');
+    throw e;
+  } finally {
+    db.run('PRAGMA foreign_keys = ON;');
+  }
+}
+
+export function deleteAccount(db: Database, accountId: string): void {
+  const st = db.prepare('DELETE FROM accounts WHERE id = ?');
+  st.run([accountId]);
   st.free();
 }
 
@@ -158,6 +248,45 @@ export function upsertSnapshots(db: Database, snaps: readonly ValuationSnapshot[
   return snaps.length;
 }
 
+export function updateTransactionBasis(db: Database, txId: number, pricePerShare: number, txDate: string): void {
+  const st = db.prepare('UPDATE transactions SET price_per_share = ?, tx_date = ? WHERE id = ?');
+  st.run([pricePerShare, txDate, txId]);
+  st.free();
+}
+
+export function updateTransactionSplit(db: Database, txId: number, ratio: number, txDate: string): void {
+  const st = db.prepare('UPDATE transactions SET shares = ?, tx_date = ? WHERE id = ?');
+  st.run([ratio, txDate, txId]);
+  st.free();
+}
+
+export function upsertHoldingsTruth(db: Database, items: readonly HoldingTruth[]): number {
+  const st = db.prepare(
+    'INSERT OR REPLACE INTO holdings_truth (account_id, ticker, target_shares, as_of_date) VALUES (?,?,?,?)',
+  );
+  for (const h of items) st.run([h.account_id, h.ticker.toUpperCase(), h.target_shares, h.as_of_date]);
+  st.free();
+  return items.length;
+}
+
+export function deleteHoldingTruth(db: Database, accountId: string, ticker: string): void {
+  const st = db.prepare('DELETE FROM holdings_truth WHERE account_id = ? AND ticker = ?');
+  st.run([accountId, ticker.toUpperCase()]);
+  st.free();
+}
+
+export function deleteAccountOpeningLots(db: Database, accountIds: readonly string[]): number {
+  if (!accountIds.length) return 0;
+  const st = db.prepare("DELETE FROM transactions WHERE account_id = ? AND tx_type = 'OPENING_LOT'");
+  let n = 0;
+  for (const id of accountIds) {
+    st.run([id]);
+    n += db.getRowsModified();
+  }
+  st.free();
+  return n;
+}
+
 export function deleteTransactions(db: Database, ids: readonly number[]): number {
   if (!ids.length) return 0;
   const st = db.prepare('DELETE FROM transactions WHERE id = ?');
@@ -171,5 +300,5 @@ export function deleteTransactions(db: Database, ids: readonly number[]): number
 }
 
 export function clearAll(db: Database): void {
-  db.run('DELETE FROM lot_disposals; DELETE FROM tax_lots; DELETE FROM transactions; DELETE FROM security_prices; DELETE FROM valuation_snapshots; DELETE FROM accounts;');
+  db.run('DELETE FROM lot_disposals; DELETE FROM tax_lots; DELETE FROM holdings_truth; DELETE FROM transactions; DELETE FROM security_prices; DELETE FROM valuation_snapshots; DELETE FROM accounts;');
 }

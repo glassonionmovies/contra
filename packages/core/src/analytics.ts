@@ -4,7 +4,7 @@
  * History is NEVER fabricated: only persisted `valuation_snapshots` plus the live valuation point.
  */
 import { addDays, startOfYear } from './dates';
-import { round2, type PortfolioModel } from './ledger-engine';
+import { round2, round6, type LotView, type PortfolioModel } from './ledger-engine';
 import { CATEGORIES, OWNERS, TAX_TREATMENTS, type Account, type Category, type Owner, type TaxTreatment, type ValuationSnapshot } from './types';
 
 export interface Filter {
@@ -99,6 +99,123 @@ export function taxTreatmentBreakdown(model: PortfolioModel, f: Filter): TaxTrea
     net: s.by_tax_treatment[treatment],
     share: total > 0 ? (Math.max(s.by_tax_treatment[treatment], 0) / total) * 100 : 0,
   }));
+}
+
+export interface EquityAccountSlice {
+  account: Account;
+  shares: number;
+  cost_basis: number;
+  avg_cost: number;
+  market_value: number;
+  unrealized_gl: number;
+  unrealized_pct: number;
+  share_of_ticker: number;
+  lot_count: number;
+  tlh_count: number;
+  wash_risk_count: number;
+  lots: LotView[];
+}
+
+export interface EquitySummary {
+  ticker: string;
+  shares: number;
+  price: number;
+  price_date: string | null;
+  has_price: boolean;
+  cost_basis: number;
+  avg_cost: number;
+  market_value: number;
+  unrealized_gl: number;
+  unrealized_pct: number;
+  /** Percentage of total equities market value in the active filter. */
+  weight: number;
+  account_count: number;
+  lot_count: number;
+  tlh_count: number;
+  wash_risk_count: number;
+  by_tax_treatment: Record<TaxTreatment, number>;
+  accounts: EquityAccountSlice[];
+  lots: LotView[];
+}
+
+/** Aggregate all open equity lots by ticker across filtered accounts, with per-account drilldown. */
+export function summarizeEquities(model: PortfolioModel, f: Filter = ALL_FILTER): EquitySummary[] {
+  const acctById = new Map(model.accounts.map((a) => [a.id, a] as const));
+  const filteredLots = model.lots.filter((l) => matchesFilter(f, l));
+  const totalEquities = filteredLots.reduce((s, l) => s + Math.max(l.market_value, 0), 0);
+
+  const byTicker = new Map<string, LotView[]>();
+  for (const l of filteredLots) {
+    const arr = byTicker.get(l.ticker);
+    if (arr) arr.push(l);
+    else byTicker.set(l.ticker, [l]);
+  }
+
+  const out: EquitySummary[] = [];
+  for (const [ticker, lots] of byTicker) {
+    const shares = round6(lots.reduce((s, l) => s + l.remaining_shares, 0));
+    const cost = round2(lots.reduce((s, l) => s + l.cost_basis_total, 0));
+    const mv = round2(lots.reduce((s, l) => s + l.market_value, 0));
+    const unreal = round2(lots.reduce((s, l) => s + l.unrealized_gl, 0));
+    const sample = lots[0];
+
+    const byAcct = new Map<string, LotView[]>();
+    for (const l of lots) {
+      const arr = byAcct.get(l.account_id);
+      if (arr) arr.push(l);
+      else byAcct.set(l.account_id, [l]);
+    }
+
+    const by_tax_treatment: Record<TaxTreatment, number> = { TAX_FREE: 0, PRE_TAX: 0, TAXABLE: 0 };
+    const accounts: EquityAccountSlice[] = [];
+    for (const [aid, aLots] of byAcct) {
+      const account = acctById.get(aid);
+      if (!account) continue;
+      const aShares = round6(aLots.reduce((s, l) => s + l.remaining_shares, 0));
+      const aCost = round2(aLots.reduce((s, l) => s + l.cost_basis_total, 0));
+      const aMv = round2(aLots.reduce((s, l) => s + l.market_value, 0));
+      const aUnreal = round2(aLots.reduce((s, l) => s + l.unrealized_gl, 0));
+      by_tax_treatment[account.tax_treatment] = round2(by_tax_treatment[account.tax_treatment] + aMv);
+      accounts.push({
+        account,
+        shares: aShares,
+        cost_basis: aCost,
+        avg_cost: aShares > 0 ? aCost / aShares : 0,
+        market_value: aMv,
+        unrealized_gl: aUnreal,
+        unrealized_pct: aCost > 0 ? (aUnreal / aCost) * 100 : 0,
+        share_of_ticker: mv > 0 ? (aMv / mv) * 100 : 0,
+        lot_count: aLots.length,
+        tlh_count: aLots.filter((l) => l.tlh_eligible).length,
+        wash_risk_count: aLots.filter((l) => l.wash_sale_risk).length,
+        lots: aLots.sort((a, b) => a.open_date.localeCompare(b.open_date)),
+      });
+    }
+    accounts.sort((a, b) => b.market_value - a.market_value);
+
+    out.push({
+      ticker,
+      shares,
+      price: sample.price,
+      price_date: sample.price_date,
+      has_price: sample.has_price,
+      cost_basis: cost,
+      avg_cost: shares > 0 ? cost / shares : 0,
+      market_value: mv,
+      unrealized_gl: unreal,
+      unrealized_pct: cost > 0 ? (unreal / cost) * 100 : 0,
+      weight: totalEquities > 0 ? (Math.max(mv, 0) / totalEquities) * 100 : 0,
+      account_count: accounts.length,
+      lot_count: lots.length,
+      tlh_count: lots.filter((l) => l.tlh_eligible).length,
+      wash_risk_count: lots.filter((l) => l.wash_sale_risk).length,
+      by_tax_treatment,
+      accounts,
+      lots: [...lots].sort((a, b) => a.open_date.localeCompare(b.open_date)),
+    });
+  }
+
+  return out.sort((a, b) => b.market_value - a.market_value);
 }
 
 export interface AccountSummary {

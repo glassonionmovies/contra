@@ -16,9 +16,11 @@ import {
 import type { Database } from 'sql.js';
 import {
   ALL_FILTER,
+  base64ToBytes,
   buildSampleDataset,
   buildSeedDataset,
   buildSnapshots,
+  bytesToBase64,
   commitPreview,
   computePortfolio,
   decryptBytes,
@@ -43,6 +45,9 @@ import {
 import {
   clearAll,
   createDb,
+  deleteAccount,
+  deleteAccountOpeningLots,
+  deleteHoldingTruth,
   deleteTransactions,
   exportDb,
   getSql,
@@ -50,17 +55,24 @@ import {
   insertTransactions,
   openDb,
   readAll,
+  updateAccount,
   updateAccountTaxTreatment,
+  updateTransactionBasis,
+  updateTransactionSplit,
+  upsertHoldingsTruth,
   upsertPrices,
   upsertSnapshots,
+  type AccountPatch,
   type DbData,
+  type HoldingTruth,
 } from './sqlite';
 import openingLotsCsv from '../../../../samples/opening_lots.csv?raw';
 import transactionsCsv from '../../../../samples/transactions_delta.csv?raw';
 import pricesCsv from '../../../../samples/security_prices.csv?raw';
 
 const VAULT_KEY = 'contra.vault.v1';
-const EMPTY: DbData = { accounts: [], transactions: [], prices: [], snapshots: [] };
+const RELOAD_KEY = 'contra.reload.db.v1';
+const EMPTY: DbData = { accounts: [], transactions: [], prices: [], snapshots: [], holdingsTruth: [] };
 
 export type Toast = { id: number; msg: string; tone: 'ok' | 'warn' | 'err' };
 
@@ -91,21 +103,29 @@ export interface ContraStore {
     loadSample: () => LoadReport;
     loadExtendedDemo: () => LoadReport;
     recordSnapshot: () => number;
-    addAccount: (a: Pick<Account, 'owner' | 'category' | 'name'> & { tax_treatment?: TaxTreatment }) => string;
+    addAccount: (a: Pick<Account, 'owner' | 'category' | 'name'> & { id?: string; tax_treatment?: TaxTreatment }) => string;
+    updateAccount: (oldId: string, patch: AccountPatch) => void;
+    deleteAccount: (accountId: string) => void;
     setAccountTaxTreatment: (accountId: string, taxTreatment: TaxTreatment) => void;
     commitTransactions: (rows: readonly IngestionPreviewRow[]) => number;
+    replaceOpeningLotsAndCommit: (accountIds: readonly string[], rows: readonly IngestionPreviewRow[]) => { removedOpening: number; committed: number };
     addManualTransaction: (tx: NewTransaction) => void;
+    updateTransactionBasis: (txId: number, pricePerShare: number, txDate: string) => void;
+    updateTransactionSplit: (txId: number, ratio: number, txDate: string) => void;
+    upsertHoldingsTruth: (items: readonly HoldingTruth[]) => number;
+    deleteHoldingTruth: (accountId: string, ticker: string) => void;
     deleteTransactions: (ids: readonly number[]) => number;
     applyPrices: (rows: readonly ParsedPriceRow[], recordSnapshot: boolean) => void;
     exportDbBytes: () => Uint8Array;
     importDbBytes: (bytes: Uint8Array) => Promise<void>;
-    saveVault: (pass: string) => Promise<void>;
+    saveVault: (pass?: string) => Promise<void>;
     unlockVault: (pass: string) => Promise<void>;
     deleteVault: () => void;
     exportEncrypted: (pass: string) => Promise<string>;
     importEncrypted: (text: string, pass: string) => Promise<void>;
     clearAllData: () => void;
     startFresh: () => Promise<void>;
+    reloadKeepingData: () => void;
   };
 }
 
@@ -158,10 +178,21 @@ export function ContraProvider({ children }: { children: ReactNode }) {
     booted.current = true;
     (async () => {
       try {
-        const raw = localStorage.getItem(VAULT_KEY);
-        if (raw && isVaultText(raw)) {
+        const rawVault = localStorage.getItem(VAULT_KEY);
+        if (rawVault && isVaultText(rawVault)) {
           setHasVault(true);
-          setVaultSavedAt(parseVault(raw).created_at);
+          setVaultSavedAt(parseVault(rawVault).created_at);
+        }
+        const handoff = sessionStorage.getItem(RELOAD_KEY);
+        if (handoff) {
+          sessionStorage.removeItem(RELOAD_KEY);
+          const payload = JSON.parse(handoff) as { db: string; dirty?: boolean };
+          swapDb(await openDb(base64ToBytes(payload.db)), !!payload.dirty);
+          setStatus('ready');
+          notify('App refreshed — your data was preserved');
+          return;
+        }
+        if (rawVault && isVaultText(rawVault)) {
           await getSql();
           setStatus('locked');
         } else {
@@ -173,7 +204,7 @@ export function ContraProvider({ children }: { children: ReactNode }) {
         setStatus('error');
       }
     })();
-  }, [swapDb]);
+  }, [swapDb, notify]);
 
   useEffect(() => {
     const h = (e: BeforeUnloadEvent) => {
@@ -253,7 +284,8 @@ export function ContraProvider({ children }: { children: ReactNode }) {
       addAccount: (a) =>
         mutate((db) => {
           const taken = new Set(readAll(db).accounts.map((x) => x.id));
-          const base = slugify(a.name) || 'account';
+          const requested = a.id ? slugify(a.id) : '';
+          const base = requested || slugify(a.name) || 'account';
           let id = base;
           for (let i = 2; taken.has(id); i++) id = `${base}-${i}`;
           insertAccounts(db, [
@@ -269,6 +301,8 @@ export function ContraProvider({ children }: { children: ReactNode }) {
           ]);
           return id;
         }),
+      updateAccount: (oldId, patch) => mutate((db) => updateAccount(db, oldId, patch)),
+      deleteAccount: (accountId) => mutate((db) => deleteAccount(db, accountId)),
       setAccountTaxTreatment: (accountId, taxTreatment) =>
         mutate((db) => updateAccountTaxTreatment(db, accountId, taxTreatment)),
       commitTransactions: (rows) =>
@@ -276,12 +310,25 @@ export function ContraProvider({ children }: { children: ReactNode }) {
           const committed = commitPreview(rows, 0);
           return insertTransactions(db, committed);
         }),
+      replaceOpeningLotsAndCommit: (accountIds, rows) =>
+        mutate((db) => {
+          const removedOpening = deleteAccountOpeningLots(db, accountIds);
+          const committedRows = commitPreview(rows, 0);
+          const committed = insertTransactions(db, committedRows);
+          return { removedOpening, committed };
+        }),
       addManualTransaction: (tx) =>
         mutate((db) => {
           const existing = new Set(readAll(db).transactions.map((t) => t.tx_fingerprint));
           const { fingerprint } = nextAvailableFingerprint(tx, existing);
           insertTransactions(db, [{ ...tx, tx_fingerprint: fingerprint }]);
         }),
+      updateTransactionBasis: (txId, pricePerShare, txDate) =>
+        mutate((db) => updateTransactionBasis(db, txId, pricePerShare, txDate)),
+      updateTransactionSplit: (txId, ratio, txDate) =>
+        mutate((db) => updateTransactionSplit(db, txId, ratio, txDate)),
+      upsertHoldingsTruth: (items) => mutate((db) => upsertHoldingsTruth(db, items)),
+      deleteHoldingTruth: (accountId, ticker) => mutate((db) => deleteHoldingTruth(db, accountId, ticker)),
       deleteTransactions: (ids) => mutate((db) => deleteTransactions(db, ids)),
       applyPrices: (rows, rec) =>
         mutate((db) => {
@@ -295,9 +342,11 @@ export function ContraProvider({ children }: { children: ReactNode }) {
       importDbBytes: async (bytes) => swapDb(await openDb(bytes), true),
       saveVault: async (pass) => {
         if (!dbRef.current) throw new Error('Database not ready');
-        const env = await encryptBytes(exportDb(dbRef.current), pass, 'sqlite-db');
+        const effective = pass || passRef.current;
+        if (!effective) throw new Error('Enter an encryption passphrase (min 8 characters).');
+        const env = await encryptBytes(exportDb(dbRef.current), effective, 'sqlite-db');
         localStorage.setItem(VAULT_KEY, serializeVault(env));
-        passRef.current = pass;
+        passRef.current = effective;
         setAutosave(true);
         setHasVault(true);
         setVaultSavedAt(env.created_at);
@@ -334,8 +383,16 @@ export function ContraProvider({ children }: { children: ReactNode }) {
         setAutosave(false);
         setStatus('ready');
       },
+      reloadKeepingData: () => {
+        if (dbRef.current) {
+          const b64 = bytesToBase64(exportDb(dbRef.current));
+          sessionStorage.setItem(RELOAD_KEY, JSON.stringify({ db: b64, dirty }));
+        }
+        setDirty(false);
+        window.location.reload();
+      },
     }),
-    [loadSample, loadExtendedDemo, mutate, snapshotInto, swapDb],
+    [loadSample, loadExtendedDemo, mutate, snapshotInto, swapDb, dirty],
   );
 
   // Debounced re-encrypt after the vault has been unlocked/saved this session.

@@ -69,17 +69,11 @@ export function TransactionsTab() {
   }, [text, data.accounts, validIds, aliases, accountId]);
 
   const rawPreview = useMemo(() => previewIngestion(rows, existingFingerprints), [rows, existingFingerprints]);
-  const baselines = useMemo(() => buildBaselines(data.transactions), [data.transactions]);
+  const baselines = useMemo(() => buildBaselines(data.transactions, data.holdingsTruth), [data.transactions, data.holdingsTruth]);
   const preBaselineIndexes = useMemo(() => {
-    const eqOverlapAccts = new Set<string>();
-    for (const r of rawPreview) {
-      if (r.status === 'NEW' && r.tx && r.tx.ticker && isIncomingPreBaseline(r.tx, baselines, eqOverlapAccts)) {
-        eqOverlapAccts.add(r.tx.account_id);
-      }
-    }
     const set = new Set<number>();
     for (const r of rawPreview) {
-      if (r.status === 'NEW' && r.tx && isIncomingPreBaseline(r.tx, baselines, eqOverlapAccts)) set.add(r.index);
+      if (r.status === 'NEW' && r.tx && isIncomingPreBaseline(r.tx, baselines)) set.add(r.index);
     }
     return set;
   }, [rawPreview, baselines]);
@@ -96,6 +90,16 @@ export function TransactionsTab() {
     [rawPreview, skipPreBaseline, preBaselineIndexes],
   );
   const counts = countByStatus(preview);
+  const preBaseSkippedCount = skipPreBaseline ? preBaselineIndexes.size : 0;
+  const exactDupCount = counts.duplicate - preBaseSkippedCount;
+  const preBaselineAccountIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const r of rawPreview) {
+      if (preBaselineIndexes.has(r.index) && r.tx) ids.add(r.tx.account_id);
+    }
+    return [...ids];
+  }, [rawPreview, preBaselineIndexes]);
+  const rawNewCount = useMemo(() => rawPreview.filter((r) => r.status === 'NEW').length, [rawPreview]);
 
   const newWarnings = useMemo(() => {
     if (!counts.new) return [];
@@ -151,19 +155,41 @@ export function TransactionsTab() {
       />
 
       {preBaselineIndexes.size > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
-          <p>
-            <b>{preBaselineIndexes.size} row{preBaselineIndexes.size === 1 ? '' : 's'}</b> dated on or before an account’s <code>OPENING_LOT</code> baseline — committing them would double-count holdings already included in that baseline.
-          </p>
-          <label className="flex items-center gap-2 font-semibold">
-            <input
-              type="checkbox"
-              className="h-4 w-4 accent-primary"
-              checked={skipPreBaseline}
-              onChange={(e) => setSkipPreBaseline(e.target.checked)}
-            />
-            Skip pre-baseline rows
-          </label>
+        <div className="space-y-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p>
+              <b>{preBaselineIndexes.size} row{preBaselineIndexes.size === 1 ? '' : 's'}</b> dated on or before an account’s <code>OPENING_LOT</code> / Holdings baseline.
+            </p>
+            <label className="flex items-center gap-2 font-semibold">
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-primary"
+                checked={skipPreBaseline}
+                onChange={(e) => setSkipPreBaseline(e.target.checked)}
+              />
+              Skip pre-baseline rows
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-200/80 pt-2.5">
+            <p className="text-[11px] text-amber-800">
+              Want to build from full transaction history instead? Replace the account’s opening lots with these transactions (your Holdings Truth check stays active in Actions).
+            </p>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={rawNewCount === 0}
+              onClick={() => {
+                const res = actions.replaceOpeningLotsAndCommit(preBaselineAccountIds, rawPreview);
+                notify(
+                  `Replaced ${res.removedOpening} opening lot${res.removedOpening === 1 ? '' : 's'} and committed ${res.committed} transaction${res.committed === 1 ? '' : 's'}`,
+                );
+                setText('');
+                setAliases({});
+              }}
+            >
+              Replace opening baseline &amp; commit {rawNewCount}
+            </Button>
+          </div>
         </div>
       )}
 
@@ -171,7 +197,8 @@ export function TransactionsTab() {
         <>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <Badge tone="pos">{counts.new} NEW</Badge>
-            <Badge tone="gray">{counts.duplicate} SKIP (Duplicate)</Badge>
+            <Badge tone="gray">{exactDupCount} SKIP (Duplicate)</Badge>
+            {preBaseSkippedCount > 0 && <Badge tone="amber">{preBaseSkippedCount} SKIP (Pre-Baseline)</Badge>}
             {counts.invalid > 0 && <Badge tone="neg">{counts.invalid} INVALID</Badge>}
           </div>
           <div className="overflow-hidden rounded-xl border border-line">

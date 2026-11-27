@@ -27,6 +27,7 @@ export function washText(l: Pick<LotView, 'wash'>): string {
 export function AccountDrawer({ accountId, onClose }: { accountId: string | null; onClose: () => void }) {
   const { model, data, actions, notify } = useContra();
   const [showAllActivity, setShowAllActivity] = useState(false);
+  const [activityQuery, setActivityQuery] = useState('');
   const account = model.accounts.find((a) => a.id === accountId) ?? null;
   const lots = useMemo(
     () => (account ? model.lots.filter((l) => l.account_id === account.id).sort((a, b) => a.ticker.localeCompare(b.ticker) || a.open_date.localeCompare(b.open_date)) : []),
@@ -40,8 +41,23 @@ export function AccountDrawer({ accountId, onClose }: { accountId: string | null
     () => (account ? data.transactions.filter((t) => t.account_id === account.id).sort((a, b) => b.tx_date.localeCompare(a.tx_date) || b.id - a.id) : []),
     [data.transactions, account],
   );
-  const overlap = useMemo(() => findAccountPreBaselineOverlap(accountTxs), [accountTxs]);
-  const visibleTxs = showAllActivity ? accountTxs : accountTxs.slice(0, 12);
+  const accountTruths = useMemo(
+    () => (account ? data.holdingsTruth.filter((h) => h.account_id === account.id) : []),
+    [data.holdingsTruth, account],
+  );
+  const overlap = useMemo(() => findAccountPreBaselineOverlap(accountTxs, accountTruths), [accountTxs, accountTruths]);
+  const filteredTxs = useMemo(() => {
+    const q = activityQuery.trim().toLowerCase();
+    if (!q) return accountTxs;
+    return accountTxs.filter(
+      (t) =>
+        (t.ticker && t.ticker.toLowerCase().includes(q)) ||
+        t.tx_type.toLowerCase().includes(q) ||
+        t.tx_date.includes(q) ||
+        (t.notes && t.notes.toLowerCase().includes(q)),
+    );
+  }, [accountTxs, activityQuery]);
+  const visibleTxs = activityQuery.trim() || showAllActivity ? filteredTxs : filteredTxs.slice(0, 12);
 
   return (
     <Drawer
@@ -134,7 +150,13 @@ export function AccountDrawer({ accountId, onClose }: { accountId: string | null
                         <td className="td">{shares(l.remaining_shares)}</td>
                         <td className="td">{l.days_held.toLocaleString()}</td>
                         <td className="td"><Badge tone={l.term === 'LONG' ? 'pos' : 'amber'}>{l.term === 'LONG' ? 'Long-Term' : 'Short-Term'}</Badge></td>
-                        <td className="td">{usd(l.cost_basis_per_share)}</td>
+                        <td className="td">
+                          {l.cost_basis_per_share <= 0 ? (
+                            <Badge tone="neg" title="Missing cost basis (e.g. ACAT transfer) — fix in Actions tab">$0.00 · Missing</Badge>
+                          ) : (
+                            usd(l.cost_basis_per_share)
+                          )}
+                        </td>
                         <td className="td">{l.has_price ? usd(l.price) : <Badge tone="gray" title="No price loaded; carried at cost">No price</Badge>}</td>
                         <td className="td font-semibold">{usd(l.market_value)}</td>
                         <td className={`td font-semibold ${tone(l.unrealized_gl)}`}>
@@ -164,20 +186,32 @@ export function AccountDrawer({ accountId, onClose }: { accountId: string | null
           <QuickTransaction accountId={account.id} lots={lots} onDone={() => undefined} />
 
           <Card className="overflow-hidden">
-            <div className="flex items-center justify-between border-b border-line px-4 py-3">
-              <h3 className="text-sm font-bold">Activity <span className="font-medium text-muted">({accountTxs.length})</span></h3>
-              {accountTxs.length > 12 && (
-                <button
-                  type="button"
-                  className="text-xs font-semibold text-primary hover:underline"
-                  onClick={() => setShowAllActivity((v) => !v)}
-                >
-                  {showAllActivity ? 'Show recent 12' : `Show all ${accountTxs.length}`}
-                </button>
-              )}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+              <h3 className="text-sm font-bold">
+                Activity <span className="font-medium text-muted">({activityQuery.trim() ? `${filteredTxs.length} of ${accountTxs.length}` : accountTxs.length})</span>
+              </h3>
+              <div className="flex items-center gap-2">
+                <input
+                  type="search"
+                  aria-label="Search activity"
+                  className="input w-44 py-1 text-xs sm:w-56"
+                  placeholder="Search ticker, type, date, notes…"
+                  value={activityQuery}
+                  onChange={(e) => setActivityQuery(e.target.value)}
+                />
+                {!activityQuery.trim() && accountTxs.length > 12 && (
+                  <button
+                    type="button"
+                    className="whitespace-nowrap text-xs font-semibold text-primary hover:underline"
+                    onClick={() => setShowAllActivity((v) => !v)}
+                  >
+                    {showAllActivity ? 'Show recent 12' : `Show all ${accountTxs.length}`}
+                  </button>
+                )}
+              </div>
             </div>
-            {accountTxs.length === 0 ? (
-              <Empty>No transactions yet.</Empty>
+            {filteredTxs.length === 0 ? (
+              <Empty>{activityQuery.trim() ? `No transactions matching “${activityQuery}”.` : 'No transactions yet.'}</Empty>
             ) : (
               <div className="scroll-x">
                 <table className="w-full min-w-[560px] border-collapse">

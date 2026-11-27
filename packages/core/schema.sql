@@ -71,6 +71,14 @@ CREATE TABLE IF NOT EXISTS valuation_snapshots (
     PRIMARY KEY (snap_date, owner, category)
 );
 
+CREATE TABLE IF NOT EXISTS holdings_truth (
+    account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    ticker        TEXT NOT NULL,
+    target_shares DECIMAL(16, 6) NOT NULL,
+    as_of_date    TEXT NOT NULL, -- YYYY-MM-DD
+    PRIMARY KEY (account_id, ticker)
+);
+
 CREATE INDEX IF NOT EXISTS idx_tx_account_date ON transactions(account_id, tx_date);
 CREATE INDEX IF NOT EXISTS idx_tx_ticker_date ON transactions(ticker, tx_date);
 CREATE INDEX IF NOT EXISTS idx_lots_account_open ON tax_lots(account_id, remaining_shares);
