@@ -1,0 +1,78 @@
+/**
+ * components/Header.tsx — Sticky compact header: logo, Prices badge, vault status pill, primary
+ * actions (Snapshot / Ingest / Vault) and the Owner × Category segmented filter strip.
+ */
+import { CATEGORIES, OWNERS, type Category, type Owner } from '@contra/core';
+import { useContra } from '../db/store';
+import { fmtDate } from '../lib/format';
+import { ownerLabel } from '../lib/labels';
+import { IconCamera, IconIngest, IconShield, IconVault, LogoMark } from './icons';
+import { Badge, Button, Segmented } from './ui';
+
+export function StatusBadges() {
+  const { data, asOf, dirty, autosave } = useContra();
+  const latest = data.prices.map((p) => p.price_date).filter((d) => d <= asOf).sort().pop();
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Badge tone={latest ? 'indigo' : 'amber'} title="Most recent security price date in the database">
+        Prices: {latest ? fmtDate(latest) : 'none loaded'}
+      </Badge>
+      <Badge tone="pos" title="Local SQLite (WASM), optional AES-GCM-256 encrypted vault, no personal identifiers stored">
+        <IconShield width={12} height={12} /> SQLite • AES-GCM Vault • PII-Free
+      </Badge>
+      {dirty && (
+        <Badge tone="amber" title={autosave ? 'Re-encrypting to browser vault…' : 'Not saved to the vault or exported yet'}>
+          {autosave ? 'Saving…' : 'Unsaved changes'}
+        </Badge>
+      )}
+    </div>
+  );
+}
+
+export function Header({ onIngest, onVault }: { onIngest: () => void; onVault: () => void }) {
+  const { filter, setFilter, actions, notify, data } = useContra();
+  const ownerOpts = [{ value: 'ALL' as const, label: 'All Family' }, ...OWNERS.map((o) => ({ value: o as Owner | 'ALL', label: ownerLabel(o) }))];
+  const catOpts = [{ value: 'ALL' as const, label: 'All Categories' }, ...CATEGORIES.map((c) => ({ value: c as Category | 'ALL', label: c }))];
+  return (
+    <header className="sticky top-0 z-30 border-b border-line bg-white/90 backdrop-blur supports-[backdrop-filter]:bg-white/80" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+      <div className="mx-auto max-w-[1320px] px-4 sm:px-6">
+        <div className="flex items-center gap-3 py-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <LogoMark />
+            <div className="min-w-0 leading-tight">
+              <h1 className="text-[17px] font-extrabold tracking-tight">Contra</h1>
+              <p className="hidden text-[11px] text-muted sm:block">Context Around Transactions</p>
+            </div>
+          </div>
+          <div className="ml-3 hidden md:block">
+            <StatusBadges />
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            <Button
+              aria-label="Record snapshot"
+              disabled={data.accounts.length === 0}
+              onClick={() => {
+                const n = actions.recordSnapshot();
+                notify(`Snapshot recorded (${n} owner/category checkpoints).`);
+              }}
+            >
+              <IconCamera /> <span className="hidden sm:inline">Snapshot</span>
+            </Button>
+            <Button variant="primary" onClick={onIngest} aria-label="Ingest and prompts">
+              <IconIngest /> <span className="hidden sm:inline">Ingest / Prompts</span>
+              <span className="sm:hidden">Ingest</span>
+            </Button>
+            <Button onClick={onVault} aria-label="Vault and database file">
+              <IconVault /> <span className="hidden sm:inline">Vault / .db</span>
+              <span className="sm:hidden">Vault</span>
+            </Button>
+          </div>
+        </div>
+        <div className="no-scrollbar -mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-2.5 sm:mx-0 sm:px-0">
+          <Segmented label="Owner filter" value={filter.owner} options={ownerOpts} onChange={(owner) => setFilter({ ...filter, owner })} />
+          <Segmented label="Category filter" value={filter.category} options={catOpts} onChange={(category) => setFilter({ ...filter, category })} />
+        </div>
+      </div>
+    </header>
+  );
+}

@@ -1,0 +1,252 @@
+/**
+ * analytics.ts — Filter-aware aggregation over a `PortfolioModel`: KPI summaries, per-account rows,
+ * allocation breakdowns, snapshot construction and history series.
+ * History is NEVER fabricated: only persisted `valuation_snapshots` plus the live valuation point.
+ */
+import { addDays, startOfYear } from './dates';
+import { round2, type PortfolioModel } from './ledger-engine';
+import { CATEGORIES, OWNERS, TAX_TREATMENTS, type Account, type Category, type Owner, type TaxTreatment, type ValuationSnapshot } from './types';
+
+export interface Filter {
+  owner: Owner | 'ALL';
+  category: Category | 'ALL';
+}
+export const ALL_FILTER: Filter = { owner: 'ALL', category: 'ALL' };
+
+export const matchesFilter = (f: Filter, a: { owner: Owner; category: Category }) =>
+  (f.owner === 'ALL' || a.owner === f.owner) && (f.category === 'ALL' || a.category === f.category);
+
+export interface Summary {
+  cash: number;
+  /** Sum of per-account margin debits (accounts with negative cash), as a positive number. */
+  margin_debit: number;
+  equities: number;
+  cost_basis: number;
+  /** cash + equities (negative cash deducts). */
+  net_value: number;
+  unrealized_gl: number;
+  unrealized_pct: number;
+  realized_st: number;
+  realized_lt: number;
+  realized_net: number;
+  /** Realized losses flagged as wash sales (potentially disallowed). */
+  wash_disallowed: number;
+  tlh_count: number;
+  tlh_unrealized_loss: number;
+  tlh_wash_risk_count: number;
+  account_count: number;
+  lot_count: number;
+  by_tax_treatment: Record<TaxTreatment, number>;
+}
+
+export function summarize(model: PortfolioModel, f: Filter): Summary {
+  const accts = model.accounts.filter((a) => matchesFilter(f, a));
+  const ids = new Set(accts.map((a) => a.id));
+  let cash = 0;
+  let margin = 0;
+  for (const a of accts) {
+    const c = model.state.cashByAccount[a.id] ?? 0;
+    cash += c;
+    if (c < 0) margin += -c;
+  }
+  const lots = model.lots.filter((l) => ids.has(l.account_id));
+  const equities = lots.reduce((s, l) => s + l.market_value, 0);
+  const cost = lots.reduce((s, l) => s + l.cost_basis_total, 0);
+  const unreal = lots.reduce((s, l) => s + l.unrealized_gl, 0);
+  const ytd = model.ytdDisposals.filter((d) => ids.has(d.account_id));
+  const st = ytd.filter((d) => d.holding_term === 'SHORT').reduce((s, d) => s + d.realized_gl, 0);
+  const lt = ytd.filter((d) => d.holding_term === 'LONG').reduce((s, d) => s + d.realized_gl, 0);
+  const wash = ytd.filter((d) => d.is_wash_sale).reduce((s, d) => s + d.realized_gl, 0);
+  const tlh = lots.filter((l) => l.tlh_eligible);
+  const by_tax_treatment: Record<TaxTreatment, number> = { TAX_FREE: 0, PRE_TAX: 0, TAXABLE: 0 };
+  for (const a of accts) {
+    const aCash = model.state.cashByAccount[a.id] ?? 0;
+    const aEq = lots.filter((l) => l.account_id === a.id).reduce((s, l) => s + l.market_value, 0);
+    by_tax_treatment[a.tax_treatment] = round2(by_tax_treatment[a.tax_treatment] + aCash + aEq);
+  }
+  return {
+    cash: round2(cash),
+    margin_debit: round2(margin),
+    equities: round2(equities),
+    cost_basis: round2(cost),
+    net_value: round2(cash + equities),
+    unrealized_gl: round2(unreal),
+    unrealized_pct: cost > 0 ? (unreal / cost) * 100 : 0,
+    realized_st: round2(st),
+    realized_lt: round2(lt),
+    realized_net: round2(st + lt),
+    wash_disallowed: round2(wash),
+    tlh_count: tlh.length,
+    tlh_unrealized_loss: round2(tlh.reduce((s, l) => s + l.unrealized_gl, 0)),
+    tlh_wash_risk_count: tlh.filter((l) => l.wash_sale_risk).length,
+    account_count: accts.length,
+    lot_count: lots.length,
+    by_tax_treatment,
+  };
+}
+
+export interface TaxTreatmentSlice {
+  treatment: TaxTreatment;
+  net: number;
+  share: number;
+}
+
+export function taxTreatmentBreakdown(model: PortfolioModel, f: Filter): TaxTreatmentSlice[] {
+  const s = summarize(model, f);
+  const total = TAX_TREATMENTS.reduce((t, k) => t + Math.max(s.by_tax_treatment[k], 0), 0);
+  return TAX_TREATMENTS.map((treatment) => ({
+    treatment,
+    net: s.by_tax_treatment[treatment],
+    share: total > 0 ? (Math.max(s.by_tax_treatment[treatment], 0) / total) * 100 : 0,
+  }));
+}
+
+export interface AccountSummary {
+  account: Account;
+  cash: number;
+  margin_debit: number;
+  equities: number;
+  cost_basis: number;
+  net_value: number;
+  unrealized_gl: number;
+  unrealized_pct: number;
+  lot_count: number;
+  tlh_count: number;
+  wash_risk_count: number;
+  /** Most recent tx_date in the ledger for this account (the ingestion watermark). */
+  watermark: string | null;
+}
+
+export function summarizeAccounts(
+  model: PortfolioModel,
+  transactions: readonly { account_id: string; tx_date: string }[],
+  f: Filter = ALL_FILTER,
+): AccountSummary[] {
+  const wm = new Map<string, string>();
+  for (const t of transactions) if (!wm.has(t.account_id) || t.tx_date > wm.get(t.account_id)!) wm.set(t.account_id, t.tx_date);
+  return model.accounts
+    .filter((a) => matchesFilter(f, a))
+    .map((account) => {
+      const lots = model.lots.filter((l) => l.account_id === account.id);
+      const cash = model.state.cashByAccount[account.id] ?? 0;
+      const equities = lots.reduce((s, l) => s + l.market_value, 0);
+      const cost = lots.reduce((s, l) => s + l.cost_basis_total, 0);
+      const unreal = lots.reduce((s, l) => s + l.unrealized_gl, 0);
+      return {
+        account,
+        cash: round2(cash),
+        margin_debit: cash < 0 ? round2(-cash) : 0,
+        equities: round2(equities),
+        cost_basis: round2(cost),
+        net_value: round2(cash + equities),
+        unrealized_gl: round2(unreal),
+        unrealized_pct: cost > 0 ? (unreal / cost) * 100 : 0,
+        lot_count: lots.length,
+        tlh_count: lots.filter((l) => l.tlh_eligible).length,
+        wash_risk_count: lots.filter((l) => l.wash_sale_risk).length,
+        watermark: wm.get(account.id) ?? null,
+      };
+    });
+}
+
+export interface CategorySlice {
+  category: Category;
+  equities: number;
+  cash: number;
+  net: number;
+}
+
+export function categoryBreakdown(model: PortfolioModel, f: Filter): CategorySlice[] {
+  return CATEGORIES.map((category) => {
+    const s = summarize(model, { owner: f.owner, category });
+    return { category, equities: s.equities, cash: s.cash, net: s.net_value };
+  }).filter((c) => (f.category === 'ALL' || c.category === f.category) && (c.equities !== 0 || c.cash !== 0));
+}
+
+export interface OwnerSlice {
+  owner: Owner;
+  net: number;
+  equities: number;
+  cash: number;
+  byCategory: Record<Category, number>;
+}
+
+export function ownerBreakdown(model: PortfolioModel, f: Filter): OwnerSlice[] {
+  return OWNERS.filter((o) => f.owner === 'ALL' || f.owner === o).map((owner) => {
+    const byCategory = {} as Record<Category, number>;
+    for (const category of CATEGORIES) byCategory[category] = summarize(model, { owner, category }).net_value;
+    const s = summarize(model, { owner, category: f.category });
+    return { owner, net: s.net_value, equities: s.equities, cash: s.cash, byCategory };
+  });
+}
+
+/** One snapshot row per (owner, category) that has at least one account. */
+export function buildSnapshots(model: PortfolioModel, snapDate: string): ValuationSnapshot[] {
+  const out: ValuationSnapshot[] = [];
+  for (const owner of OWNERS) {
+    for (const category of CATEGORIES) {
+      if (!model.accounts.some((a) => a.owner === owner && a.category === category)) continue;
+      const s = summarize(model, { owner, category });
+      out.push({ snap_date: snapDate, owner, category, cash: s.cash, equities: s.equities });
+    }
+  }
+  return out;
+}
+
+export type HistoryRange = '1M' | '3M' | 'YTD' | '1Y' | 'ALL';
+export const HISTORY_RANGES: HistoryRange[] = ['1M', '3M', 'YTD', '1Y', 'ALL'];
+
+export interface HistoryPoint {
+  date: string;
+  value: number;
+  cash: number;
+  equities: number;
+  live: boolean;
+}
+
+function snapshotsByDate(snapshots: readonly ValuationSnapshot[], f: Filter) {
+  const m = new Map<string, { cash: number; equities: number }>();
+  for (const s of snapshots) {
+    if (!matchesFilter(f, s)) continue;
+    const cur = m.get(s.snap_date) ?? { cash: 0, equities: 0 };
+    cur.cash += s.cash;
+    cur.equities += s.equities;
+    m.set(s.snap_date, cur);
+  }
+  return m;
+}
+
+export function buildHistory(
+  snapshots: readonly ValuationSnapshot[],
+  f: Filter,
+  live: { asOf: string; cash: number; equities: number },
+  range: HistoryRange,
+): HistoryPoint[] {
+  const byDate = snapshotsByDate(snapshots, f);
+  byDate.delete(live.asOf);
+  const pts: HistoryPoint[] = [...byDate.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, v]) => ({ date, cash: round2(v.cash), equities: round2(v.equities), value: round2(v.cash + v.equities), live: false }));
+  pts.push({ date: live.asOf, cash: live.cash, equities: live.equities, value: round2(live.cash + live.equities), live: true });
+  const start =
+    range === 'ALL' ? null
+    : range === 'YTD' ? startOfYear(live.asOf)
+    : addDays(live.asOf, range === '1M' ? -31 : range === '3M' ? -92 : -366);
+  return start ? pts.filter((p) => p.date >= start) : pts;
+}
+
+/** Delta of the live net value vs the latest snapshot strictly before `asOf` (null if none). */
+export function lastSnapshotDelta(
+  snapshots: readonly ValuationSnapshot[],
+  f: Filter,
+  liveNet: number,
+  asOf: string,
+): { date: string; value: number; delta: number; pct: number } | null {
+  const byDate = snapshotsByDate(snapshots, f);
+  const dates = [...byDate.keys()].filter((d) => d < asOf).sort();
+  if (!dates.length) return null;
+  const date = dates[dates.length - 1];
+  const v = byDate.get(date)!;
+  const value = round2(v.cash + v.equities);
+  return { date, value, delta: round2(liveNet - value), pct: value !== 0 ? ((liveNet - value) / Math.abs(value)) * 100 : 0 };
+}

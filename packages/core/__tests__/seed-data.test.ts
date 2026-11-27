@@ -1,0 +1,65 @@
+/**
+ * seed-data.test.ts — The built-in demo household has every scenario the dashboard must showcase.
+ */
+import { describe, expect, it } from 'vitest';
+import { buildSeedDataset, computePortfolio, summarize, previewIngestion, SEED_TRANSACTIONS_RAW } from '../src';
+
+const seed = buildSeedDataset();
+const model = computePortfolio(seed.accounts, seed.transactions, seed.prices, seed.asOf);
+const ALL = { owner: 'ALL', category: 'ALL' } as const;
+
+describe('seed dataset', () => {
+  it('has Mudit ×4, Aditi ×4, Arth ×2 accounts and a clean ledger', () => {
+    const by = (o: string) => seed.accounts.filter((a) => a.owner === o).length;
+    expect([by('Mudit'), by('Aditi'), by('Arth')]).toEqual([4, 4, 2]);
+    expect(model.state.warnings).toEqual([]);
+    expect(seed.transactions.length).toBe(SEED_TRANSACTIONS_RAW.length);
+    expect(new Set(seed.transactions.map((t) => t.tx_fingerprint)).size).toBe(seed.transactions.length);
+  });
+
+  it('shows a margin debit on Mudit brokerage that reduces net value', () => {
+    const cash = model.state.cashByAccount['mudit-brokerage'];
+    expect(cash).toBeLessThan(0);
+    const s = summarize(model, { owner: 'Mudit', category: 'Non-Retirement' });
+    expect(s.margin_debit).toBeCloseTo(-cash, 2);
+    expect(s.net_value).toBeCloseTo(s.equities + cash, 2);
+  });
+
+  it('has 2026 YTD realized activity in both terms', () => {
+    const s = summarize(model, ALL);
+    // ST: NVDA +1,028.00 offset by the AMZN wash-sale loss -1,184.00
+    expect(model.ytdDisposals.some((d) => d.holding_term === 'SHORT' && d.realized_gl > 0)).toBe(true);
+    expect(s.realized_st).toBeCloseTo(-156, 2);
+    expect(s.realized_lt).toBeGreaterThan(0);
+    expect(s.wash_disallowed).toBeCloseTo(-1184, 2);
+  });
+
+  it('has TLH candidates including a harvest-date wash risk (Arth TSLA buy) and PYPL/INTC', () => {
+    const tickers = model.tlhCandidates.map((l) => l.ticker);
+    expect(tickers).toEqual(expect.arrayContaining(['TSLA', 'INTC', 'PYPL', 'AMZN']));
+    const tsla = model.tlhCandidates.find((l) => l.ticker === 'TSLA')!;
+    expect(tsla.wash).toMatchObject({ window: 'HARVEST_DATE', clear_date: '2026-12-13' });
+    expect(tsla.wash!.replacements[0].owner).toBe('Arth');
+  });
+
+  it('has a realized cross-account wash sale (Mudit AMZN loss ← Aditi AMZN buy)', () => {
+    const f = model.washFlags.find((x) => x.kind === 'REALIZED')!;
+    expect(f).toMatchObject({ ticker: 'AMZN', account_id: 'mudit-brokerage', ref_date: '2026-10-22' });
+    expect(f.loss).toBeCloseTo(-1184, 2);
+    expect(f.replacements[0]).toMatchObject({ owner: 'Aditi', tx_date: '2026-11-05' });
+  });
+
+  it('has 4 historical snapshot dates derived from ledger replay, never from thin air', () => {
+    expect(new Set(seed.snapshots.map((s) => s.snap_date)).size).toBe(4);
+    expect(seed.snapshots.length).toBe(4 * 8); // 8 owner/category combos
+    const sep = seed.snapshots.filter((s) => s.snap_date === '2026-09-30');
+    const mudBrk = sep.find((s) => s.owner === 'Mudit' && s.category === 'Non-Retirement')!;
+    const asOfSep = computePortfolio(seed.accounts, seed.transactions, seed.prices, '2026-09-30');
+    expect(mudBrk.cash + mudBrk.equities).toBeCloseTo(summarize(asOfSep, { owner: 'Mudit', category: 'Non-Retirement' }).net_value, 2);
+  });
+
+  it('is idempotent on re-ingest', () => {
+    const p = previewIngestion(SEED_TRANSACTIONS_RAW.map((tx) => ({ tx, errors: [] })), new Set(seed.transactions.map((t) => t.tx_fingerprint)));
+    expect(p.every((r) => r.status === 'SKIP_DUPLICATE')).toBe(true);
+  });
+});

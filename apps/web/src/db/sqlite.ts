@@ -1,0 +1,175 @@
+/**
+ * db/sqlite.ts — sql.js (WASM SQLite) lifecycle, schema bootstrap and typed CRUD helpers.
+ * Persisted inputs only (accounts, transactions, security_prices, valuation_snapshots);
+ * lots/disposals/cash are always derived by @contra/core and never written here.
+ */
+import initSqlJs, { type Database, type SqlJsStatic, type SqlValue } from 'sql.js';
+import wasmBase64 from 'virtual:sqljs-wasm';
+import schemaSql from '@contra/core/schema.sql?raw';
+import {
+  base64ToBytes,
+  inferTaxTreatment,
+  type Account,
+  type Category,
+  type SecurityPrice,
+  type TaxTreatment,
+  type Transaction,
+  type ValuationSnapshot,
+  type NewTransaction,
+} from '@contra/core';
+
+let sqlPromise: Promise<SqlJsStatic> | null = null;
+
+export function getSql(): Promise<SqlJsStatic> {
+  if (!sqlPromise) {
+    const wasmBinary = base64ToBytes(wasmBase64);
+    sqlPromise = initSqlJs({ wasmBinary: wasmBinary.buffer as ArrayBuffer });
+  }
+  return sqlPromise;
+}
+
+function bootstrap(db: Database): Database {
+  db.run('PRAGMA foreign_keys = ON;');
+  db.exec(schemaSql);
+  // Seamless migration for existing .db files / vaults created before `tax_treatment` existed.
+  const cols = rows<{ name: string }>(db, 'PRAGMA table_info(accounts)').map((c) => c.name);
+  if (cols.length > 0 && !cols.includes('tax_treatment')) {
+    db.run("ALTER TABLE accounts ADD COLUMN tax_treatment TEXT NOT NULL DEFAULT 'TAXABLE'");
+    const existing = rows<{ id: string; name: string; category: Category }>(db, 'SELECT id, name, category FROM accounts');
+    const st = db.prepare('UPDATE accounts SET tax_treatment = ? WHERE id = ?');
+    for (const a of existing) st.run([inferTaxTreatment(a.name, a.category), a.id]);
+    st.free();
+  }
+  return db;
+}
+
+export async function createDb(): Promise<Database> {
+  const SQL = await getSql();
+  return bootstrap(new SQL.Database());
+}
+
+const SQLITE_MAGIC = 'SQLite format 3\u0000';
+
+export function isSqliteBytes(bytes: Uint8Array): boolean {
+  if (bytes.length < 16) return false;
+  for (let i = 0; i < SQLITE_MAGIC.length; i++) if (bytes[i] !== SQLITE_MAGIC.charCodeAt(i)) return false;
+  return true;
+}
+
+export async function openDb(bytes: Uint8Array): Promise<Database> {
+  if (!isSqliteBytes(bytes)) throw new Error('That file is not a SQLite database.');
+  const SQL = await getSql();
+  const db = bootstrap(new SQL.Database(bytes));
+  // Validate expected tables are readable.
+  readAll(db);
+  return db;
+}
+
+export function exportDb(db: Database): Uint8Array {
+  return db.export();
+}
+
+function rows<T>(db: Database, sql: string): T[] {
+  const res = db.exec(sql);
+  if (!res.length) return [];
+  const { columns, values } = res[0];
+  return values.map((v) => Object.fromEntries(columns.map((c, i) => [c, v[i]])) as T);
+}
+
+export interface DbData {
+  accounts: Account[];
+  transactions: Transaction[];
+  prices: SecurityPrice[];
+  snapshots: ValuationSnapshot[];
+}
+
+export function readAll(db: Database): DbData {
+  return {
+    accounts: rows<Account>(db, 'SELECT id, owner, category, tax_treatment, name, notes, created_at FROM accounts ORDER BY rowid'),
+    transactions: rows<Transaction>(
+      db,
+      `SELECT id, account_id, tx_date, tx_type, ticker, shares, price_per_share, fees, cash_impact,
+              lot_method, tx_fingerprint, notes FROM transactions ORDER BY tx_date, id`,
+    ),
+    prices: rows<SecurityPrice>(db, 'SELECT ticker, price_date, price FROM security_prices'),
+    snapshots: rows<ValuationSnapshot>(
+      db,
+      'SELECT snap_date, owner, category, cash, equities FROM valuation_snapshots ORDER BY snap_date',
+    ),
+  };
+}
+
+export function insertAccounts(db: Database, accounts: readonly Account[]): number {
+  const st = db.prepare(
+    'INSERT OR IGNORE INTO accounts (id, owner, category, tax_treatment, name, notes, created_at) VALUES (?,?,?,?,?,?,?)',
+  );
+  let n = 0;
+  for (const a of accounts) {
+    const tax = a.tax_treatment ?? inferTaxTreatment(a.name, a.category);
+    st.run([a.id, a.owner, a.category, tax, a.name, a.notes, a.created_at]);
+    n += db.getRowsModified();
+  }
+  st.free();
+  return n;
+}
+
+export function updateAccountTaxTreatment(db: Database, accountId: string, taxTreatment: TaxTreatment): void {
+  const st = db.prepare('UPDATE accounts SET tax_treatment = ? WHERE id = ?');
+  st.run([taxTreatment, accountId]);
+  st.free();
+}
+
+/** Inserts rows whose fingerprint is not already stored (UNIQUE guard is the last line of defense). */
+export function insertTransactions(
+  db: Database,
+  txs: readonly (NewTransaction & { tx_fingerprint: string })[],
+): number {
+  const st = db.prepare(
+    `INSERT OR IGNORE INTO transactions
+     (account_id, tx_date, tx_type, ticker, shares, price_per_share, fees, cash_impact, lot_method, tx_fingerprint, notes)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+  );
+  let n = 0;
+  for (const t of txs) {
+    const params: SqlValue[] = [
+      t.account_id, t.tx_date, t.tx_type, t.ticker, t.shares, t.price_per_share, t.fees,
+      t.cash_impact, t.lot_method, t.tx_fingerprint, t.notes,
+    ];
+    st.run(params);
+    n += db.getRowsModified();
+  }
+  st.free();
+  return n;
+}
+
+export function upsertPrices(db: Database, prices: readonly SecurityPrice[]): number {
+  const st = db.prepare('INSERT OR REPLACE INTO security_prices (ticker, price_date, price) VALUES (?,?,?)');
+  for (const p of prices) st.run([p.ticker, p.price_date, p.price]);
+  st.free();
+  return prices.length;
+}
+
+export function upsertSnapshots(db: Database, snaps: readonly ValuationSnapshot[]): number {
+  const st = db.prepare(
+    'INSERT OR REPLACE INTO valuation_snapshots (snap_date, owner, category, cash, equities) VALUES (?,?,?,?,?)',
+  );
+  for (const s of snaps) st.run([s.snap_date, s.owner, s.category, s.cash, s.equities]);
+  st.free();
+  return snaps.length;
+}
+
+export function deleteTransactions(db: Database, ids: readonly number[]): number {
+  if (!ids.length) return 0;
+  const st = db.prepare('DELETE FROM transactions WHERE id = ?');
+  let n = 0;
+  for (const id of ids) {
+    st.run([id]);
+    n += db.getRowsModified();
+  }
+  st.free();
+  return n;
+}
+
+export function clearAll(db: Database): void {
+  db.run('DELETE FROM lot_disposals; DELETE FROM tax_lots; DELETE FROM transactions; DELETE FROM security_prices; DELETE FROM valuation_snapshots; DELETE FROM accounts;');
+}

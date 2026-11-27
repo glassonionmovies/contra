@@ -2,12 +2,13 @@
 -- Compatible with SQLite (sql.js / Capacitor) and MySQL 8+
 
 CREATE TABLE IF NOT EXISTS accounts (
-    id          TEXT PRIMARY KEY,
-    owner       TEXT NOT NULL CHECK (owner IN ('Mudit', 'Aditi', 'Arth')),
-    category    TEXT NOT NULL CHECK (category IN ('Retirement', 'Non-Retirement', 'Education')),
-    name        TEXT NOT NULL,
-    notes       TEXT,
-    created_at  TEXT NOT NULL
+    id            TEXT PRIMARY KEY,
+    owner         TEXT NOT NULL CHECK (owner IN ('Mudit', 'Aditi', 'Arth')),
+    category      TEXT NOT NULL CHECK (category IN ('Retirement', 'Non-Retirement', 'Education')),
+    tax_treatment TEXT NOT NULL DEFAULT 'TAXABLE' CHECK (tax_treatment IN ('PRE_TAX', 'TAX_FREE', 'TAXABLE')),
+    name          TEXT NOT NULL,
+    notes         TEXT,
+    created_at    TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS transactions (

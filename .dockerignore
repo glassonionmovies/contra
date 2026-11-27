@@ -1,0 +1,10 @@
+node_modules
+dist
+.git
+*.db
+*.sqlite
+*.sqlite3
+*encrypted*.json
+.DS_Store
+ios
+android

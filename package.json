@@ -1,0 +1,14 @@
+{
+  "name": "contra",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Contra (Context Around Transactions) — private, zero-PII family wealth & tax-lot analytics",
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "test": "npm -w @contra/core run test",
+    "typecheck": "npm -w @contra/core run typecheck && npm -w @contra/web run typecheck",
+    "dev": "npm -w @contra/web run dev",
+    "build": "npm -w @contra/web run build",
+    "cap:sync": "npm -w @contra/web run cap:sync"
+  }
+}

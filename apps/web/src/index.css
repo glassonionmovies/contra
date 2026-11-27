@@ -1,0 +1,124 @@
+/**
+ * index.css — Tailwind entry + Contra design tokens (docs/DESIGN_SYSTEM.md).
+ * Inter (bundled locally, no network), tabular numerals everywhere, 14px cards with hairline borders.
+ */
+@import '@fontsource-variable/inter/index.css';
+@import 'tailwindcss';
+
+@theme {
+  --color-app: #f7f8fc;
+  --color-card: #ffffff;
+  --color-primary: #5145e9;
+  --color-primary-hover: #4338ca;
+  --color-pos: #059669;
+  --color-neg: #dc5656;
+  --color-cash: #2cb8ef;
+  --color-muted: #64748b;
+  --color-line: #e2e8f0;
+  --color-ink: #0f172a;
+  --color-cat-ret: #5145e9;
+  --color-cat-nr: #0ea5a4;
+  --color-cat-edu: #f59e0b;
+  --font-sans: 'Inter Variable', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-app font-sans text-ink antialiased;
+    font-variant-numeric: tabular-nums;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .card {
+    background: var(--color-card);
+    border: 1px solid var(--color-line);
+    border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+  .th {
+    @apply px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-muted whitespace-nowrap;
+  }
+  .td {
+    @apply px-3 py-2.5 text-[13px] whitespace-nowrap;
+  }
+  .input {
+    @apply w-full rounded-lg border border-line bg-white px-3 py-2 text-[13px] text-ink placeholder:text-slate-400;
+  }
+  .label {
+    @apply mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted;
+  }
+}
+
+.scroll-x {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes slide-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.anim-slide {
+  animation: slide-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.anim-fade {
+  animation: fade-in 160ms ease-out;
+}
+.anim-pop {
+  animation: pop-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .anim-slide,
+  .anim-fade,
+  .anim-pop {
+    animation: none;
+  }
+}
