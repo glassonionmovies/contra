@@ -93,9 +93,13 @@ export interface DbData {
   prices: SecurityPrice[];
   snapshots: ValuationSnapshot[];
   holdingsTruth: HoldingTruth[];
+  settings: Record<string, string>;
 }
 
 export function readAll(db: Database): DbData {
+  const settingRows = rows<{ key: string; value: string }>(db, 'SELECT key, value FROM app_settings');
+  const settings: Record<string, string> = {};
+  for (const r of settingRows) settings[r.key] = r.value;
   return {
     accounts: rows<Account>(db, 'SELECT id, owner, category, tax_treatment, name, notes, created_at FROM accounts ORDER BY rowid'),
     transactions: rows<Transaction>(
@@ -112,7 +116,20 @@ export function readAll(db: Database): DbData {
       db,
       'SELECT account_id, ticker, target_shares, as_of_date FROM holdings_truth ORDER BY account_id, ticker',
     ),
+    settings,
   };
+}
+
+export function setAppSetting(db: Database, key: string, value: string | null): void {
+  if (value === null || value === '') {
+    const st = db.prepare('DELETE FROM app_settings WHERE key = ?');
+    st.run([key]);
+    st.free();
+  } else {
+    const st = db.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)');
+    st.run([key, value]);
+    st.free();
+  }
 }
 
 export function insertAccounts(db: Database, accounts: readonly Account[]): number {
@@ -204,9 +221,23 @@ export function updateAccount(db: Database, oldId: string, patch: AccountPatch):
 }
 
 export function deleteAccount(db: Database, accountId: string): void {
-  const st = db.prepare('DELETE FROM accounts WHERE id = ?');
-  st.run([accountId]);
-  st.free();
+  db.run('BEGIN TRANSACTION;');
+  try {
+    for (const sql of [
+      'DELETE FROM holdings_truth WHERE account_id = ?',
+      'DELETE FROM tax_lots WHERE account_id = ?',
+      'DELETE FROM transactions WHERE account_id = ?',
+      'DELETE FROM accounts WHERE id = ?',
+    ]) {
+      const st = db.prepare(sql);
+      st.run([accountId]);
+      st.free();
+    }
+    db.run('COMMIT;');
+  } catch (e) {
+    db.run('ROLLBACK;');
+    throw e;
+  }
 }
 
 /** Inserts rows whose fingerprint is not already stored (UNIQUE guard is the last line of defense). */
@@ -246,6 +277,14 @@ export function upsertSnapshots(db: Database, snaps: readonly ValuationSnapshot[
   for (const s of snaps) st.run([s.snap_date, s.owner, s.category, s.cash, s.equities]);
   st.free();
   return snaps.length;
+}
+
+export function deleteSnapshotDate(db: Database, snapDate: string): number {
+  const st = db.prepare('DELETE FROM valuation_snapshots WHERE snap_date = ?');
+  st.run([snapDate]);
+  const n = db.getRowsModified();
+  st.free();
+  return n;
 }
 
 export function updateTransactionBasis(db: Database, txId: number, pricePerShare: number, txDate: string): void {

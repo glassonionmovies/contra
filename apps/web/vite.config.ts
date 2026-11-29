@@ -36,7 +36,9 @@ function cspMeta(): Plugin {
       isBuild = cfg.command === 'build';
     },
     transformIndexHtml(html) {
-      const connectSrc = isBuild ? "'none'" : "'self' ws://127.0.0.1:* http://127.0.0.1:* ws://localhost:* http://localhost:*";
+      const connectSrc = isBuild
+        ? 'https://finnhub.io'
+        : "'self' https://finnhub.io ws://127.0.0.1:* http://127.0.0.1:* ws://localhost:* http://localhost:*";
       const csp = `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'${isBuild ? '' : " 'unsafe-inline'"}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src ${connectSrc}; object-src 'none'; base-uri 'self'; form-action 'none'`;
       return html.replace('<!-- CSP_META -->', `<meta http-equiv="Content-Security-Policy" content="${csp}" />`);
     },

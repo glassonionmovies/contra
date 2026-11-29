@@ -2,7 +2,7 @@
  * seed-data.test.ts — The built-in demo household has every scenario the dashboard must showcase.
  */
 import { describe, expect, it } from 'vitest';
-import { buildSeedDataset, computePortfolio, summarize, summarizeEquities, previewIngestion, SEED_TRANSACTIONS_RAW } from '../src';
+import { buildSeedDataset, buildWeeklyCapitalFlow, computePortfolio, summarize, summarizeEquities, previewIngestion, SEED_TRANSACTIONS_RAW } from '../src';
 
 const seed = buildSeedDataset();
 const model = computePortfolio(seed.accounts, seed.transactions, seed.prices, seed.asOf);
@@ -70,5 +70,13 @@ describe('seed dataset', () => {
     const vti = eq.find((e) => e.ticker === 'VTI')!;
     expect(vti.account_count).toBeGreaterThan(2);
     expect(vti.by_tax_treatment.TAX_FREE + vti.by_tax_treatment.PRE_TAX + vti.by_tax_treatment.TAXABLE).toBeCloseTo(vti.market_value, 2);
+  });
+
+  it('computes weekly capital flow strictly from persisted transactions', () => {
+    const flow = buildWeeklyCapitalFlow(seed.accounts, seed.transactions, ALL, 'YTD', seed.asOf);
+    expect(flow.points.length).toBeGreaterThan(5);
+    expect(flow.totals.buys).toBeGreaterThan(0);
+    expect(flow.totals.dividends).toBeGreaterThan(0);
+    expect(flow.totals.fees_and_interest).toBeLessThan(0);
   });
 });

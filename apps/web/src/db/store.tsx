@@ -48,6 +48,7 @@ import {
   deleteAccount,
   deleteAccountOpeningLots,
   deleteHoldingTruth,
+  deleteSnapshotDate,
   deleteTransactions,
   exportDb,
   getSql,
@@ -55,6 +56,7 @@ import {
   insertTransactions,
   openDb,
   readAll,
+  setAppSetting,
   updateAccount,
   updateAccountTaxTreatment,
   updateTransactionBasis,
@@ -66,13 +68,20 @@ import {
   type DbData,
   type HoldingTruth,
 } from './sqlite';
+import {
+  fetchFinnhubPrices,
+  getAutoRefreshMin,
+  getFinnhubKey,
+  setAutoRefreshMin as persistAutoRefreshMin,
+  setFinnhubKey as persistFinnhubKey,
+} from '../lib/price-fetcher';
 import openingLotsCsv from '../../../../samples/opening_lots.csv?raw';
 import transactionsCsv from '../../../../samples/transactions_delta.csv?raw';
 import pricesCsv from '../../../../samples/security_prices.csv?raw';
 
 const VAULT_KEY = 'contra.vault.v1';
 const RELOAD_KEY = 'contra.reload.db.v1';
-const EMPTY: DbData = { accounts: [], transactions: [], prices: [], snapshots: [], holdingsTruth: [] };
+const EMPTY: DbData = { accounts: [], transactions: [], prices: [], snapshots: [], holdingsTruth: [], settings: {} };
 
 export type Toast = { id: number; msg: string; tone: 'ok' | 'warn' | 'err' };
 
@@ -82,6 +91,16 @@ export interface LoadReport {
   skipped: number;
   prices: number;
   warnings: string[];
+}
+
+export interface PriceRefreshState {
+  loading: boolean;
+  progress: { done: number; total: number } | null;
+  lastRefreshedAt: string | null;
+  autoIntervalMin: number;
+  hasApiKey: boolean;
+  /** Epoch ms when each ticker last received a live Finnhub quote in this session. */
+  fetchedAtByTicker: Record<string, number>;
 }
 
 export interface ContraStore {
@@ -97,12 +116,14 @@ export interface ContraStore {
   vaultSavedAt: string | null;
   dirty: boolean;
   autosave: boolean;
+  priceRefresh: PriceRefreshState;
   toasts: Toast[];
   notify: (msg: string, tone?: Toast['tone']) => void;
   actions: {
     loadSample: () => LoadReport;
     loadExtendedDemo: () => LoadReport;
     recordSnapshot: () => number;
+    deleteSnapshotDate: (snapDate: string) => number;
     addAccount: (a: Pick<Account, 'owner' | 'category' | 'name'> & { id?: string; tax_treatment?: TaxTreatment }) => string;
     updateAccount: (oldId: string, patch: AccountPatch) => void;
     deleteAccount: (accountId: string) => void;
@@ -116,6 +137,10 @@ export interface ContraStore {
     deleteHoldingTruth: (accountId: string, ticker: string) => void;
     deleteTransactions: (ids: readonly number[]) => number;
     applyPrices: (rows: readonly ParsedPriceRow[], recordSnapshot: boolean) => void;
+    refreshLivePrices: (opts?: { silent?: boolean }) => Promise<boolean>;
+    markLiveTickersFetched: (tickers: readonly string[]) => void;
+    saveFinnhubKey: (key: string) => void;
+    setAutoRefreshMin: (min: number) => void;
     exportDbBytes: () => Uint8Array;
     importDbBytes: (bytes: Uint8Array) => Promise<void>;
     saveVault: (pass?: string) => Promise<void>;
@@ -151,6 +176,13 @@ export function ContraProvider({ children }: { children: ReactNode }) {
   const [vaultSavedAt, setVaultSavedAt] = useState<string | null>(null);
   const [autosave, setAutosave] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [refreshLoading, setRefreshLoading] = useState(false);
+  const [refreshProgress, setRefreshProgress] = useState<{ done: number; total: number } | null>(null);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
+  const [fetchedAtByTicker, setFetchedAtByTicker] = useState<Record<string, number>>({});
+  const [autoIntervalMin, setAutoIntervalMinState] = useState<number>(() => getAutoRefreshMin());
+  const [hasApiKey, setHasApiKey] = useState<boolean>(() => getFinnhubKey().length > 0);
+  const refreshBusyRef = useRef(false);
   const asOf = useMemo(() => todayIso(), []);
 
   const model = useMemo(
@@ -168,8 +200,21 @@ export function ContraProvider({ children }: { children: ReactNode }) {
   const swapDb = useCallback((db: Database, markDirty: boolean) => {
     dbRef.current?.close();
     dbRef.current = db;
-    setData(readAll(db));
+    const next = readAll(db);
+    setData(next);
     setDirty(markDirty);
+    // Sync Finnhub key & auto-refresh interval from the loaded vault/DB into local state & localStorage.
+    if (next.settings.finnhub_api_key) {
+      persistFinnhubKey(next.settings.finnhub_api_key);
+      setHasApiKey(true);
+    }
+    if (next.settings.auto_refresh_min !== undefined) {
+      const m = Number(next.settings.auto_refresh_min);
+      if (Number.isFinite(m) && m >= 0) {
+        persistAutoRefreshMin(m);
+        setAutoIntervalMinState(m);
+      }
+    }
   }, []);
 
   // ---- boot -------------------------------------------------------------------------------
@@ -276,11 +321,64 @@ export function ContraProvider({ children }: { children: ReactNode }) {
     });
   }, [asOf, mutate, ingestRows, snapshotInto, diagnostics]);
 
+  const markLiveTickersFetched = useCallback((tickers: readonly string[]) => {
+    if (!tickers.length) return;
+    const now = Date.now();
+    setFetchedAtByTicker((prev) => {
+      const next = { ...prev };
+      for (const t of tickers) next[t.toUpperCase()] = now;
+      return next;
+    });
+  }, []);
+
+  const refreshLivePrices = useCallback(
+    async (opts: { silent?: boolean } = {}): Promise<boolean> => {
+      if (refreshBusyRef.current) return false;
+      const key = getFinnhubKey();
+      if (!key) {
+        if (!opts.silent) notify('Add a free Finnhub API key in Settings to enable live price refresh.', 'warn');
+        return false;
+      }
+      const tickers = [...new Set(model.lots.map((l) => l.ticker))].sort();
+      if (tickers.length === 0) return false;
+
+      refreshBusyRef.current = true;
+      setRefreshLoading(true);
+      setRefreshProgress({ done: 0, total: tickers.length });
+      try {
+        const res = await fetchFinnhubPrices(tickers, key, asOf, (done, total) => setRefreshProgress({ done, total }));
+        if (res.error) {
+          if (!opts.silent) notify(res.error, 'err');
+          return false;
+        }
+        if (res.rows.length > 0) {
+          mutate((db) => {
+            upsertPrices(db, res.rows.map((r) => ({ ticker: r.ticker, price_date: r.price_date, price: r.price })));
+          });
+          markLiveTickersFetched(res.rows.map((r) => r.ticker));
+          setLastRefreshedAt(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+        }
+        if (!opts.silent) {
+          notify(
+            `Updated ${res.rows.length} live price${res.rows.length === 1 ? '' : 's'}${res.skipped.length ? ` · ${res.skipped.length} non-public skipped` : ''}`,
+          );
+        }
+        return res.rows.length > 0;
+      } finally {
+        refreshBusyRef.current = false;
+        setRefreshLoading(false);
+        setRefreshProgress(null);
+      }
+    },
+    [model.lots, asOf, mutate, notify],
+  );
+
   const actions: ContraStore['actions'] = useMemo(
     () => ({
       loadSample,
       loadExtendedDemo,
       recordSnapshot: () => mutate((db) => snapshotInto(db)),
+      deleteSnapshotDate: (snapDate) => mutate((db) => deleteSnapshotDate(db, snapDate)),
       addAccount: (a) =>
         mutate((db) => {
           const taken = new Set(readAll(db).accounts.map((x) => x.id));
@@ -335,6 +433,19 @@ export function ContraProvider({ children }: { children: ReactNode }) {
           upsertPrices(db, rows.map((r) => ({ ticker: r.ticker, price_date: r.price_date, price: r.price })));
           if (rec) snapshotInto(db);
         }),
+      refreshLivePrices,
+      markLiveTickersFetched,
+      saveFinnhubKey: (key) => {
+        const clean = key.trim();
+        persistFinnhubKey(clean);
+        setHasApiKey(clean.length > 0);
+        if (dbRef.current) mutate((db) => setAppSetting(db, 'finnhub_api_key', clean || null));
+      },
+      setAutoRefreshMin: (min) => {
+        persistAutoRefreshMin(min);
+        setAutoIntervalMinState(min);
+        if (dbRef.current) mutate((db) => setAppSetting(db, 'auto_refresh_min', String(min)));
+      },
       exportDbBytes: () => {
         if (!dbRef.current) throw new Error('Database not ready');
         return exportDb(dbRef.current);
@@ -392,8 +503,17 @@ export function ContraProvider({ children }: { children: ReactNode }) {
         window.location.reload();
       },
     }),
-    [loadSample, loadExtendedDemo, mutate, snapshotInto, swapDb, dirty],
+    [loadSample, loadExtendedDemo, mutate, snapshotInto, swapDb, dirty, refreshLivePrices],
   );
+
+  // Automatic periodic live price refresh when a Finnhub key is configured and the tab is visible.
+  useEffect(() => {
+    if (status !== 'ready' || !hasApiKey || autoIntervalMin <= 0 || model.lots.length === 0) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshLivePrices({ silent: true });
+    }, autoIntervalMin * 60_000);
+    return () => window.clearInterval(id);
+  }, [status, hasApiKey, autoIntervalMin, model.lots.length, refreshLivePrices]);
 
   // Debounced re-encrypt after the vault has been unlocked/saved this session.
   useEffect(() => {
@@ -404,9 +524,18 @@ export function ContraProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(t);
   }, [dirty, data, status, actions, notify]);
 
+  const priceRefresh: PriceRefreshState = {
+    loading: refreshLoading,
+    progress: refreshProgress,
+    lastRefreshedAt,
+    autoIntervalMin,
+    hasApiKey,
+    fetchedAtByTicker,
+  };
+
   const value: ContraStore = {
     status, error, data, asOf, model, filter, setFilter, existingFingerprints,
-    hasVault, vaultSavedAt, dirty, autosave, toasts, notify, actions,
+    hasVault, vaultSavedAt, dirty, autosave, priceRefresh, toasts, notify, actions,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

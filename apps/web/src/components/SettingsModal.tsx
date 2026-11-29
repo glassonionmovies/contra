@@ -17,7 +17,9 @@ import {
   type TaxTreatment,
 } from '@contra/core';
 import { useContra } from '../db/store';
+import { fmtDate, usd } from '../lib/format';
 import { ownerLabel, TAX_LABEL } from '../lib/labels';
+import { AUTO_REFRESH_OPTIONS, getFinnhubKey } from '../lib/price-fetcher';
 import { Badge, Button, Field, Modal } from './ui';
 
 function AccountRow({
@@ -36,6 +38,7 @@ function AccountRow({
   const [category, setCategory] = useState<Category>(account.category);
   const [tax, setTax] = useState<TaxTreatment>(account.tax_treatment);
   const [notes, setNotes] = useState(account.notes ?? '');
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const cleanKey = slugify(key);
   const keyChanged = cleanKey !== account.id;
@@ -100,17 +103,29 @@ function AccountRow({
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
         <Badge tone="gray">{txCount} transaction{txCount === 1 ? '' : 's'}</Badge>
         <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={() => {
-              if (!window.confirm(`Delete "${account.name}" and all ${txCount} of its transactions? This cannot be undone.`)) return;
-              actions.deleteAccount(account.id);
-              notify(`Deleted account “${account.name}”`);
-            }}
-          >
-            Delete
-          </Button>
+          {confirmDelete ? (
+            <>
+              <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(false)}>Cancel</Button>
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => {
+                  try {
+                    actions.deleteAccount(account.id);
+                    notify(`Deleted account “${account.name}” (${txCount} transactions removed)`);
+                  } catch (e) {
+                    notify(`Could not delete account: ${(e as Error).message}`, 'err');
+                  }
+                }}
+              >
+                Confirm delete ({txCount} tx)
+              </Button>
+            </>
+          ) : (
+            <Button size="sm" variant="danger" onClick={() => setConfirmDelete(true)}>
+              Delete
+            </Button>
+          )}
           <Button
             size="sm"
             variant="primary"
@@ -141,12 +156,13 @@ function AccountRow({
 }
 
 export function SettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { data, actions, notify } = useContra();
+  const { data, actions, notify, priceRefresh } = useContra();
   const [newName, setNewName] = useState('');
   const [newKey, setNewKey] = useState('');
   const [newOwner, setNewOwner] = useState<Owner>('Mudit');
   const [newCat, setNewCat] = useState<Category>('Non-Retirement');
   const [newTax, setNewTax] = useState<TaxTreatment>('TAXABLE');
+  const [finnhubKey, setFinnhubKeyState] = useState(() => data.settings.finnhub_api_key ?? getFinnhubKey());
 
   const txCounts = useMemo(() => {
     const m = new Map<string, number>();
@@ -155,6 +171,17 @@ export function SettingsModal({ open, onClose }: { open: boolean; onClose: () =>
   }, [data.transactions]);
 
   const takenIds = useMemo(() => new Set(data.accounts.map((a) => a.id)), [data.accounts]);
+  const snapshotList = useMemo(() => {
+    const byDate = new Map<string, { date: string; cash: number; equities: number; segments: number }>();
+    for (const s of data.snapshots) {
+      const cur = byDate.get(s.snap_date) ?? { date: s.snap_date, cash: 0, equities: 0, segments: 0 };
+      cur.cash += s.cash;
+      cur.equities += s.equities;
+      cur.segments += 1;
+      byDate.set(s.snap_date, cur);
+    }
+    return [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date));
+  }, [data.snapshots]);
   const cleanNewKey = slugify(newKey || newName);
   const newKeyConflict = cleanNewKey.length > 0 && takenIds.has(cleanNewKey);
 
@@ -177,6 +204,106 @@ export function SettingsModal({ open, onClose }: { open: boolean; onClose: () =>
           <Button variant="primary" size="sm" onClick={() => actions.reloadKeepingData()}>
             Refresh App
           </Button>
+        </section>
+
+        <section className="space-y-2.5 rounded-xl border border-line bg-white p-4">
+          <div>
+            <h3 className="text-sm font-bold text-ink">Live Price Feed — Finnhub (Optional, Free)</h3>
+            <p className="mt-0.5 text-xs text-muted">
+              Free key from <b>finnhub.io/register</b> (60 quotes/min). Stored only in this browser; only public ticker symbols are sent when you click <b>Fetch Live Prices</b>.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="password"
+              aria-label="Finnhub API key"
+              className="input max-w-xs py-1.5 font-mono text-xs"
+              placeholder="Paste Finnhub API key"
+              value={finnhubKey}
+              onChange={(e) => setFinnhubKeyState(e.target.value)}
+            />
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                actions.saveFinnhubKey(finnhubKey);
+                notify(finnhubKey.trim() ? 'Finnhub API key saved locally' : 'Finnhub API key cleared');
+              }}
+            >
+              Save Key
+            </Button>
+            {finnhubKey && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  actions.saveFinnhubKey('');
+                  setFinnhubKeyState('');
+                  notify('Finnhub API key cleared');
+                }}
+              >
+                Clear
+              </Button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2.5 text-xs">
+            <span className="font-semibold text-muted">Auto-refresh interval:</span>
+            <select
+              aria-label="Auto-refresh interval"
+              className="input w-auto py-1 text-xs"
+              value={priceRefresh.autoIntervalMin}
+              onChange={(e) => {
+                const m = Number(e.target.value);
+                actions.setAutoRefreshMin(m);
+                notify(m === 0 ? 'Auto-refresh turned off' : `Prices will auto-refresh every ${m} min while tab is open`);
+              }}
+            >
+              {AUTO_REFRESH_OPTIONS.map((m) => (
+                <option key={m} value={m}>
+                  {m === 0 ? 'Off (manual only)' : `Every ${m} minute${m === 1 ? '' : 's'}`}
+                </option>
+              ))}
+            </select>
+            <span className="text-[11px] text-muted">Pauses automatically when tab is hidden · Finnhub free tier allows 60 calls/min.</span>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-line bg-white p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-ink">Valuation Snapshots ({snapshotList.length})</h3>
+              <p className="mt-0.5 text-xs text-muted">
+                Saved checkpoints used in Portfolio Valuation History. Delete any erroneous or outdated snapshot date.
+              </p>
+            </div>
+          </div>
+          {snapshotList.length === 0 ? (
+            <p className="mt-3 text-xs text-muted">No snapshots recorded yet. Press Snapshot in the top bar to save one.</p>
+          ) : (
+            <div className="mt-3 divide-y divide-line overflow-hidden rounded-lg border border-line text-xs">
+              {snapshotList.map((s) => (
+                <div key={s.date} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                  <div>
+                    <span className="font-bold">{fmtDate(s.date)}</span>
+                    <span className="ml-2 text-muted">
+                      Net <b className="text-ink">{usd(s.cash + s.equities)}</b> · Eq {usd(s.equities)} · {s.cash < 0 ? 'Margin' : 'Cash'} {usd(s.cash)}
+                    </span>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => {
+                      if (!window.confirm(`Delete the ${fmtDate(s.date)} valuation snapshot?`)) return;
+                      actions.deleteSnapshotDate(s.date);
+                      notify(`Deleted snapshot for ${fmtDate(s.date)}`);
+                    }}
+                  >
+                    Delete
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         {data.accounts.length === 0 ? (

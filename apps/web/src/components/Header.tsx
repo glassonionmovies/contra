@@ -6,17 +6,38 @@ import { CATEGORIES, OWNERS, type Category, type Owner } from '@contra/core';
 import { useContra } from '../db/store';
 import { fmtDate } from '../lib/format';
 import { ownerLabel } from '../lib/labels';
-import { IconCamera, IconIngest, IconSettings, IconShield, IconVault, LogoMark } from './icons';
+import { IconCamera, IconIngest, IconRefresh, IconSettings, IconShield, IconVault, LogoMark } from './icons';
 import { Badge, Button, Segmented } from './ui';
 
 export function StatusBadges() {
-  const { data, asOf, dirty, autosave } = useContra();
+  const { data, asOf, dirty, autosave, priceRefresh, actions } = useContra();
   const latest = data.prices.map((p) => p.price_date).filter((d) => d <= asOf).sort().pop();
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <Badge tone={latest ? 'indigo' : 'amber'} title="Most recent security price date in the database">
-        Prices: {latest ? fmtDate(latest) : 'none loaded'}
-      </Badge>
+      <div className="inline-flex items-center gap-1">
+        <Badge tone={latest ? 'indigo' : 'amber'} title="Most recent security price date in the database">
+          Prices: {latest ? fmtDate(latest) : 'none loaded'}
+          {priceRefresh.lastRefreshedAt ? ` · ${priceRefresh.lastRefreshedAt}` : ''}
+        </Badge>
+        {data.accounts.length > 0 && (
+          <button
+            type="button"
+            aria-label="Refresh live prices"
+            title={
+              priceRefresh.loading && priceRefresh.progress
+                ? `Fetching ${priceRefresh.progress.done}/${priceRefresh.progress.total}…`
+                : priceRefresh.hasApiKey
+                  ? `Refresh live prices${priceRefresh.autoIntervalMin > 0 ? ` · auto every ${priceRefresh.autoIntervalMin}m` : ''}`
+                  : 'Add Finnhub API key in Settings to refresh live prices'
+            }
+            disabled={priceRefresh.loading}
+            onClick={() => void actions.refreshLivePrices()}
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-line bg-white text-muted transition-colors hover:border-indigo-200 hover:bg-indigo-50 hover:text-primary disabled:opacity-60"
+          >
+            <IconRefresh width={12} height={12} className={priceRefresh.loading ? 'animate-spin text-primary' : ''} />
+          </button>
+        )}
+      </div>
       <Badge tone="pos" title="Local SQLite (WASM), optional AES-GCM-256 encrypted vault, no personal identifiers stored">
         <IconShield width={12} height={12} /> SQLite • AES-GCM Vault • PII-Free
       </Badge>

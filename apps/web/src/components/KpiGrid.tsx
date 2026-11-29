@@ -9,6 +9,7 @@ import { useContra } from '../db/store';
 import { fmtDate, pct, tone, usd } from '../lib/format';
 import { TAX_COLOR, TAX_DESC, TAX_LABEL } from '../lib/labels';
 import { Sparkline } from './charts/Sparkline';
+import { IconRefresh } from './icons';
 import { Badge, Card } from './ui';
 
 function Label({ children }: { children: React.ReactNode }) {
@@ -16,7 +17,7 @@ function Label({ children }: { children: React.ReactNode }) {
 }
 
 export function KpiGrid() {
-  const { model, filter, data, asOf } = useContra();
+  const { model, filter, data, asOf, priceRefresh, actions } = useContra();
   const s = useMemo(() => summarize(model, filter), [model, filter]);
   const taxSlices = useMemo(() => taxTreatmentBreakdown(model, filter), [model, filter]);
   const delta = useMemo(() => lastSnapshotDelta(data.snapshots, filter, s.net_value, asOf), [data.snapshots, filter, s.net_value, asOf]);
@@ -31,7 +32,30 @@ export function KpiGrid() {
       <Card className="flex flex-col justify-between gap-4 p-5 sm:p-6">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <Label>Total Portfolio Value</Label>
+            <div className="flex flex-wrap items-center gap-2">
+              <Label>Total Portfolio Value</Label>
+              <button
+                type="button"
+                aria-label="Refresh live prices"
+                title={
+                  priceRefresh.loading && priceRefresh.progress
+                    ? `Updating ${priceRefresh.progress.done}/${priceRefresh.progress.total}…`
+                    : priceRefresh.hasApiKey
+                      ? `Refresh live prices${priceRefresh.autoIntervalMin > 0 ? ` (auto every ${priceRefresh.autoIntervalMin}m)` : ''}`
+                      : 'Add a Finnhub API key in Settings to enable 1-click live price refresh'
+                }
+                disabled={priceRefresh.loading}
+                onClick={() => void actions.refreshLivePrices()}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-slate-100 hover:text-primary disabled:opacity-60"
+              >
+                <IconRefresh width={13} height={13} className={priceRefresh.loading ? 'animate-spin text-primary' : ''} />
+                {priceRefresh.loading && priceRefresh.progress ? (
+                  <span className="text-primary">{priceRefresh.progress.done}/{priceRefresh.progress.total}</span>
+                ) : priceRefresh.lastRefreshedAt ? (
+                  <span>{priceRefresh.lastRefreshedAt}</span>
+                ) : null}
+              </button>
+            </div>
             <p className="mt-1.5 text-[34px] font-extrabold leading-none tracking-tight sm:text-[42px]" data-testid="total-value">{usd(s.net_value)}</p>
             <p className={`mt-2 text-[13px] font-semibold ${delta ? tone(delta.delta) : 'text-muted'}`}>
               {delta ? (

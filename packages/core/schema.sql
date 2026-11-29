@@ -79,6 +79,11 @@ CREATE TABLE IF NOT EXISTS holdings_truth (
     PRIMARY KEY (account_id, ticker)
 );
 
+CREATE TABLE IF NOT EXISTS app_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_tx_account_date ON transactions(account_id, tx_date);
 CREATE INDEX IF NOT EXISTS idx_tx_ticker_date ON transactions(ticker, tx_date);
 CREATE INDEX IF NOT EXISTS idx_lots_account_open ON tax_lots(account_id, remaining_shares);

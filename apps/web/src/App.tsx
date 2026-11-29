@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { ContraProvider, useContra } from './db/store';
 import { AccountsSection } from './components/AccountsSection';
 import { ActionsSection, computeActionItems } from './components/ActionsSection';
+import { CapitalFlowSection } from './components/CapitalFlowSection';
 import { AssetDonut, HouseholdBars } from './components/charts/AllocationCharts';
 import { EquitiesSection } from './components/EquitiesSection';
 import { HistoryChart } from './components/charts/HistoryChart';
@@ -66,7 +67,7 @@ function Dashboard() {
   const [ingest, setIngest] = useState(false);
   const [vault, setVault] = useState(false);
   const [settings, setSettings] = useState(false);
-  const [tab, setTab] = useState<'accounts' | 'equities' | 'tax' | 'actions'>('accounts');
+  const [tab, setTab] = useState<'accounts' | 'equities' | 'flow' | 'tax' | 'actions'>('accounts');
   const tlh = summarize(model, filter).tlh_count;
   const equityCount = summarizeEquities(model, filter).length;
   const actionCount = computeActionItems(model, data, filter, asOf).counts.total;
@@ -97,6 +98,7 @@ function Dashboard() {
                 options={[
                   { value: 'accounts', label: 'Accounts & Holdings' },
                   { value: 'equities', label: 'Equities', badge: equityCount > 0 ? <Badge tone="indigo">{equityCount}</Badge> : undefined },
+                  { value: 'flow', label: 'Value Added' },
                   { value: 'tax', label: 'Tax Harvesting & YTD Trades', badge: tlh > 0 ? <Badge tone="amber">{tlh}</Badge> : undefined },
                   { value: 'actions', label: 'Actions', badge: actionCount > 0 ? <Badge tone="neg">{actionCount}</Badge> : undefined },
                 ]}
@@ -105,6 +107,8 @@ function Dashboard() {
                 <AccountsSection />
               ) : tab === 'equities' ? (
                 <EquitiesSection />
+              ) : tab === 'flow' ? (
+                <CapitalFlowSection />
               ) : tab === 'tax' ? (
                 <TaxSection />
               ) : (

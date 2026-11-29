@@ -3,9 +3,9 @@
  * allocation breakdowns, snapshot construction and history series.
  * History is NEVER fabricated: only persisted `valuation_snapshots` plus the live valuation point.
  */
-import { addDays, startOfYear } from './dates';
+import { addDays, dayNumber, fromDayNumber, startOfYear } from './dates';
 import { round2, round6, type LotView, type PortfolioModel } from './ledger-engine';
-import { CATEGORIES, OWNERS, TAX_TREATMENTS, type Account, type Category, type Owner, type TaxTreatment, type ValuationSnapshot } from './types';
+import { CATEGORIES, OWNERS, TAX_TREATMENTS, type Account, type Category, type Owner, type TaxTreatment, type Transaction, type ValuationSnapshot } from './types';
 
 export interface Filter {
   owner: Owner | 'ALL';
@@ -366,4 +366,162 @@ export function lastSnapshotDelta(
   const v = byDate.get(date)!;
   const value = round2(v.cash + v.equities);
   return { date, value, delta: round2(liveNet - value), pct: value !== 0 ? ((liveNet - value) / Math.abs(value)) * 100 : 0 };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Weekly Transaction-Based Value Added / Capital Flow History (never fabricates market prices)
+// ---------------------------------------------------------------------------------------------
+
+export type FlowRange = '3M' | '6M' | 'YTD' | '1Y' | 'ALL';
+export const FLOW_RANGES: FlowRange[] = ['3M', '6M', 'YTD', '1Y', 'ALL'];
+
+export interface WeeklyFlowPoint {
+  /** Monday ISO date of the week bucket (YYYY-MM-DD). */
+  week_start: string;
+  /** Net external contributions (TRANSFER_IN + OPENING_LOT basis/cash - TRANSFER_OUT). */
+  net_contributions: number;
+  /** Gross equity purchases (BUY + DRIP). */
+  buys: number;
+  /** Gross equity sales (SELL proceeds). */
+  sells: number;
+  /** Dividends & interest received (DIVIDEND + DRIP value). */
+  dividends: number;
+  /** Fees + margin interest paid (negative). */
+  fees_and_interest: number;
+  /** Total net value added to the portfolio this week (net_contributions + dividends + fees_and_interest). */
+  net_added: number;
+  /** Running cumulative net value added through this week. */
+  cumulative_added: number;
+  tx_count: number;
+}
+
+/** Return the Monday (YYYY-MM-DD) of the week containing `iso`. */
+export function weekStartIso(iso: string): string {
+  const dn = dayNumber(iso);
+  // 1970-01-01 was a Thursday (day-of-week index 3 if Monday=0).
+  const dow = (((dn + 3) % 7) + 7) % 7;
+  return fromDayNumber(dn - dow);
+}
+
+export function buildWeeklyCapitalFlow(
+  accounts: readonly Account[],
+  transactions: readonly Transaction[],
+  f: Filter,
+  range: FlowRange,
+  asOf: string,
+  includeOpening = false,
+): { points: WeeklyFlowPoint[]; totals: Omit<WeeklyFlowPoint, 'week_start' | 'cumulative_added'> } {
+  const allowed = new Set(accounts.filter((a) => matchesFilter(f, a)).map((a) => a.id));
+  const buckets = new Map<string, Omit<WeeklyFlowPoint, 'cumulative_added'>>();
+
+  const ensure = (w: string) => {
+    let b = buckets.get(w);
+    if (!b) {
+      buckets.set(
+        w,
+        (b = {
+          week_start: w,
+          net_contributions: 0,
+          buys: 0,
+          sells: 0,
+          dividends: 0,
+          fees_and_interest: 0,
+          net_added: 0,
+          tx_count: 0,
+        }),
+      );
+    }
+    return b;
+  };
+
+  for (const t of transactions) {
+    if (!allowed.has(t.account_id) || t.tx_date > asOf) continue;
+    if (t.tx_type === 'OPENING_LOT' && !includeOpening) continue;
+    const w = weekStartIso(t.tx_date);
+    const b = ensure(w);
+    b.tx_count++;
+
+    switch (t.tx_type) {
+      case 'OPENING_LOT': {
+        const val = t.ticker ? Math.abs(t.shares) * t.price_per_share : t.cash_impact;
+        b.net_contributions += val;
+        break;
+      }
+      case 'TRANSFER_IN': {
+        const val = t.ticker ? Math.abs(t.shares) * t.price_per_share : t.cash_impact;
+        b.net_contributions += val;
+        break;
+      }
+      case 'TRANSFER_OUT': {
+        const val = t.ticker ? -(Math.abs(t.shares) * t.price_per_share) : t.cash_impact;
+        b.net_contributions += val;
+        break;
+      }
+      case 'MARGIN_DRAW':
+        b.net_contributions += t.cash_impact; // negative cash outflow
+        break;
+      case 'BUY':
+        b.buys += Math.abs(t.cash_impact) || Math.abs(t.shares) * t.price_per_share;
+        break;
+      case 'SELL':
+        b.sells += Math.abs(t.cash_impact) || Math.abs(t.shares) * t.price_per_share;
+        break;
+      case 'DIVIDEND':
+        b.dividends += t.cash_impact;
+        break;
+      case 'DRIP': {
+        const val = Math.abs(t.shares) * t.price_per_share;
+        b.dividends += val;
+        b.buys += val;
+        break;
+      }
+      case 'FEE':
+      case 'MARGIN_INTEREST':
+        b.fees_and_interest += t.cash_impact; // negative
+        break;
+      default:
+        break;
+    }
+  }
+
+  const allWeeks = [...buckets.values()].sort((a, b) => a.week_start.localeCompare(b.week_start));
+  let cum = 0;
+  const full: WeeklyFlowPoint[] = allWeeks.map((b) => {
+    const net_added = round2(b.net_contributions + b.dividends + b.fees_and_interest);
+    cum = round2(cum + net_added);
+    return {
+      week_start: b.week_start,
+      net_contributions: round2(b.net_contributions),
+      buys: round2(b.buys),
+      sells: round2(b.sells),
+      dividends: round2(b.dividends),
+      fees_and_interest: round2(b.fees_and_interest),
+      net_added,
+      cumulative_added: cum,
+      tx_count: b.tx_count,
+    };
+  });
+
+  const cutoff =
+    range === 'ALL'
+      ? null
+      : range === 'YTD'
+        ? startOfYear(asOf)
+        : addDays(asOf, range === '3M' ? -92 : range === '6M' ? -183 : -366);
+  const points = cutoff ? full.filter((p) => p.week_start >= cutoff) : full;
+
+  const totals = points.reduce(
+    (t, p) => ({
+      net_contributions: round2(t.net_contributions + p.net_contributions),
+      buys: round2(t.buys + p.buys),
+      sells: round2(t.sells + p.sells),
+      dividends: round2(t.dividends + p.dividends),
+      fees_and_interest: round2(t.fees_and_interest + p.fees_and_interest),
+      net_added: round2(t.net_added + p.net_added),
+      tx_count: t.tx_count + p.tx_count,
+    }),
+    { net_contributions: 0, buys: 0, sells: 0, dividends: 0, fees_and_interest: 0, net_added: 0, tx_count: 0 },
+  );
+
+  return { points, totals };
 }
