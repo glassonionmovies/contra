@@ -46,6 +46,7 @@ function cspMeta(): Plugin {
 }
 
 export default defineConfig({
+  base: './',
   plugins: [react(), tailwindcss(), sqlJsWasm(), cspMeta()],
   build: { chunkSizeWarningLimit: 2500, target: 'es2022' },
   server: { host: '127.0.0.1', port: 5173 },
