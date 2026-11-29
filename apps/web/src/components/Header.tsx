@@ -57,19 +57,20 @@ export function Header({ onIngest, onVault, onSettings }: { onIngest: () => void
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-white/90 backdrop-blur supports-[backdrop-filter]:bg-white/80" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
       <div className="mx-auto max-w-[1320px] px-4 sm:px-6">
-        <div className="flex items-center gap-3 py-2.5">
-          <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex items-center gap-2 py-2.5 sm:gap-3">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
             <LogoMark />
             <div className="min-w-0 leading-tight">
-              <h1 className="text-[17px] font-extrabold tracking-tight">Contra</h1>
+              <h1 className="text-[16px] font-extrabold tracking-tight sm:text-[17px]">Contra</h1>
               <p className="hidden text-[11px] text-muted sm:block">Context Around Transactions</p>
             </div>
           </div>
           <div className="ml-3 hidden md:block">
             <StatusBadges />
           </div>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
             <Button
+              className="px-2.5 sm:px-3.5"
               aria-label="Record snapshot"
               disabled={data.accounts.length === 0}
               onClick={() => {
@@ -79,20 +80,20 @@ export function Header({ onIngest, onVault, onSettings }: { onIngest: () => void
             >
               <IconCamera /> <span className="hidden sm:inline">Snapshot</span>
             </Button>
-            <Button variant="primary" onClick={onIngest} aria-label="Ingest and prompts">
+            <Button variant="primary" className="px-2.5 sm:px-3.5" onClick={onIngest} aria-label="Ingest and prompts">
               <IconIngest /> <span className="hidden sm:inline">Ingest / Prompts</span>
               <span className="sm:hidden">Ingest</span>
             </Button>
-            <Button onClick={onVault} aria-label="Vault and database file">
+            <Button className="px-2.5 sm:px-3.5" onClick={onVault} aria-label="Vault and database file">
               <IconVault /> <span className="hidden sm:inline">Vault / .db</span>
-              <span className="sm:hidden">Vault</span>
+              <span className="hidden min-[400px]:inline sm:hidden">Vault</span>
             </Button>
-            <Button onClick={onSettings} aria-label="Account settings" title="Account settings">
+            <Button className="px-2.5 sm:px-3.5" onClick={onSettings} aria-label="Account settings" title="Account settings">
               <IconSettings /> <span className="hidden lg:inline">Settings</span>
             </Button>
           </div>
         </div>
-        <div className="no-scrollbar -mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-2.5 sm:mx-0 sm:px-0">
+        <div className="no-scrollbar -mx-4 flex touch-pan-x items-center gap-2 overflow-x-auto px-4 pb-2.5 sm:mx-0 sm:px-0">
           <Segmented label="Owner filter" value={filter.owner} options={ownerOpts} onChange={(owner) => setFilter({ ...filter, owner })} />
           <Segmented label="Category filter" value={filter.category} options={catOpts} onChange={(category) => setFilter({ ...filter, category })} />
         </div>

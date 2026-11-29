@@ -1,7 +1,7 @@
-11/**
+/**
  * components/AccountsSection.tsx — Section B "Accounts & Holdings": sortable compact account list
- * (default) with a List / Cards toggle, allocation bars, margin badges and TLH indicators.
- * Clicking an account opens the slide-over AccountDrawer.
+ * (default on desktop; cards default on mobile) with a List / Cards toggle, allocation bars, margin
+ * badges and TLH indicators. Clicking an account opens the slide-over AccountDrawer.
  */
 import { useMemo, useState } from 'react';
 import { summarizeAccounts, type AccountSummary } from '@contra/core';
@@ -43,7 +43,7 @@ function Flags({ a }: { a: AccountSummary }) {
 
 export function AccountsSection() {
   const { model, data, filter } = useContra();
-  const [view, setView] = useState<'list' | 'cards'>('list');
+  const [view, setView] = useState<'list' | 'cards'>(() => (typeof window !== 'undefined' && window.innerWidth < 640 ? 'cards' : 'list'));
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'net_value', dir: 'desc' });
   const [open, setOpen] = useState<string | null>(null);
 
@@ -73,8 +73,8 @@ export function AccountsSection() {
 
   return (
     <>
-      <div className="flex items-center justify-between gap-3 px-1 pb-3 pt-4">
-        <p className="text-xs text-muted">{rows.length} account{rows.length === 1 ? '' : 's'} · click one to inspect tax lots and log transactions</p>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-3 pt-4">
+        <p className="text-xs text-muted">{rows.length} account{rows.length === 1 ? '' : 's'} · tap one to inspect lots &amp; log trades</p>
         <Segmented label="Account view" value={view} onChange={setView} options={[{ value: 'list', label: 'List' }, { value: 'cards', label: 'Cards' }]} />
       </div>
       {rows.length === 0 ? (

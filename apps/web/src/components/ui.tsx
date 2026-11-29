@@ -88,7 +88,7 @@ export function Tabs<T extends string>({
   label: string;
 }) {
   return (
-    <div role="tablist" aria-label={label} className="no-scrollbar flex gap-1 overflow-x-auto border-b border-line">
+    <div role="tablist" aria-label={label} className="no-scrollbar flex touch-pan-x gap-1 overflow-x-auto border-b border-line">
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -137,8 +137,9 @@ export function Modal({
         className={`anim-pop relative flex max-h-[94dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-h-[90dvh] sm:rounded-2xl ${
           wide ? 'sm:max-w-5xl' : 'sm:max-w-xl'
         }`}
+        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3.5 sm:px-5 sm:py-4">
           <div className="min-w-0">
             <h2 className="text-base font-bold tracking-tight">{title}</h2>
             {subtitle && <p className="mt-0.5 text-xs text-muted">{subtitle}</p>}
@@ -161,8 +162,11 @@ export function Drawer({
   return (
     <div className="fixed inset-0 z-50" role="dialog" aria-modal="true">
       <div className="anim-fade absolute inset-0 bg-slate-900/40" onClick={onClose} />
-      <aside className="anim-slide absolute inset-y-0 right-0 flex w-full max-w-4xl flex-col bg-app shadow-2xl sm:rounded-l-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-line bg-white px-5 py-4 sm:rounded-tl-2xl">
+      <aside
+        className="anim-slide absolute inset-y-0 right-0 flex w-full max-w-4xl flex-col bg-app shadow-2xl sm:rounded-l-2xl"
+        style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-line bg-white px-4 py-3.5 sm:rounded-tl-2xl sm:px-5 sm:py-4">
           <div className="min-w-0">
             <h2 className="truncate text-lg font-bold tracking-tight">{title}</h2>
             {subtitle && <div className="mt-1 flex flex-wrap items-center gap-1.5">{subtitle}</div>}

@@ -69,7 +69,7 @@ export function KpiGrid() {
               )}
             </p>
           </div>
-          <div className="shrink-0 pt-1">
+          <div className="hidden shrink-0 pt-1 min-[400px]:block">
             <Sparkline values={spark} />
           </div>
         </div>
@@ -95,7 +95,7 @@ export function KpiGrid() {
                   <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: TAX_COLOR[sl.treatment] }} />
                   <span className="truncate text-[11px] font-semibold text-muted">{TAX_LABEL[sl.treatment]}</span>
                 </div>
-                <p className="mt-0.5 truncate text-sm font-bold">{usd(sl.net, { dp: 0 })}</p>
+                <p className="mt-0.5 truncate text-[13px] font-bold sm:text-sm">{usd(sl.net, { dp: 0 })}</p>
                 <p className="text-[11px] text-muted">{pct(sl.share, { dp: 1 })}</p>
               </div>
             ))}

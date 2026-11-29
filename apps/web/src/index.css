@@ -25,15 +25,19 @@
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
+    overflow-x: clip;
   }
   body {
     @apply bg-app font-sans text-ink antialiased;
     font-variant-numeric: tabular-nums;
+    overflow-x: clip;
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
   }
   button {
     cursor: pointer;
+    touch-action: manipulation;
   }
   button:disabled {
     cursor: not-allowed;
@@ -61,7 +65,7 @@
     @apply px-3 py-2.5 text-[13px] whitespace-nowrap;
   }
   .input {
-    @apply w-full rounded-lg border border-line bg-white px-3 py-2 text-[13px] text-ink placeholder:text-slate-400;
+    @apply w-full rounded-lg border border-line bg-white px-3 py-2 text-[16px] sm:text-[13px] text-ink placeholder:text-slate-400;
   }
   .label {
     @apply mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted;
