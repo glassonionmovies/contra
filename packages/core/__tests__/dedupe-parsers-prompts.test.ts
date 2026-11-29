@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildHoldingsPrompt,
   buildHoldingsSeedPrompt,
+  buildMasterIngestPrompt,
   buildMultiOpeningTransactions,
   buildPricePrompt,
   buildSplitPrompt,
@@ -226,5 +227,34 @@ describe('prompt generator', () => {
       { ticker: 'AMZN', split_date: '2022-06-06', ratio: 20 },
       { ticker: 'CHK', split_date: '2020-04-15', ratio: 0.005 },
     ]);
+  });
+
+  it('master ingest prompt injects accounts, watermarks, reconciliation check, and optional expected totals', () => {
+    const prompt = buildMasterIngestPrompt({
+      asOfDate: '2026-11-29',
+      owner: 'Aditi',
+      provider: 'Fidelity',
+      expectedTotals: 'Individual TOD: $397,097.12 | Roth IRA: $52,573.15',
+      accounts: [
+        {
+          id: 'aditi-fidelity-individual',
+          owner: 'Aditi',
+          name: 'Aditi Fidelity Individual',
+          category: 'Non-Retirement',
+          tax_treatment: 'TAXABLE',
+          watermark: '2026-11-29',
+        },
+      ],
+    });
+    expect(prompt).toContain('aditi-fidelity-individual');
+    expect(prompt).toContain('latest tx 2026-11-29');
+    expect(prompt).toContain('Target owner: Aditi');
+    expect(prompt).toContain('Brokerage / provider: Fidelity');
+    expect(prompt).toContain('Individual TOD: $397,097.12');
+    expect(prompt).toContain('Reconciliation Summary Table');
+    expect(prompt).toContain('SPAXX');
+    expect(prompt).toContain('ticker,price,updated_date');
+    expect(prompt).toContain('account_id,ticker,shares,cost_basis_per_share,acquired_date');
+    expect(prompt).toContain('account_id,tx_date,tx_type,ticker,shares,price_per_share,fees,cash_impact,notes');
   });
 });

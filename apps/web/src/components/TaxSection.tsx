@@ -3,13 +3,13 @@
  * with cross-account 30-day wash-sale warnings, and the YTD realized disposals ledger.
  */
 import { useMemo } from 'react';
-import { matchesFilter, summarize } from '@contra/core';
+import { buildTaxableLotsCsv, matchesFilter, summarize } from '@contra/core';
 import { useContra } from '../db/store';
-import { fmtDate, pct, shares, tone, usd } from '../lib/format';
+import { downloadBytes, fmtDate, pct, shares, tone, usd } from '../lib/format';
 import { ownerLabel } from '../lib/labels';
 import { washText } from './AccountDrawer';
-import { IconAlert } from './icons';
-import { Badge, Card, Empty } from './ui';
+import { IconAlert, IconIngest } from './icons';
+import { Badge, Button, Card, Empty } from './ui';
 
 function Tile({ label, value, cls = '', sub }: { label: string; value: string; cls?: string; sub?: string }) {
   return (
@@ -22,7 +22,7 @@ function Tile({ label, value, cls = '', sub }: { label: string; value: string; c
 }
 
 export function TaxSection() {
-  const { model, filter } = useContra();
+  const { model, filter, notify } = useContra();
   const s = useMemo(() => summarize(model, filter), [model, filter]);
   const acct = useMemo(() => new Map(model.accounts.map((a) => [a.id, a] as const)), [model]);
   const visible = (id: string) => {
@@ -30,13 +30,38 @@ export function TaxSection() {
     return !!a && matchesFilter(filter, a);
   };
   const tlh = model.tlhCandidates.filter((l) => visible(l.account_id));
+  const taxableLotsCount = useMemo(
+    () => model.lots.filter((l) => { const a = acct.get(l.account_id); return !!a && a.tax_treatment === 'TAXABLE' && matchesFilter(filter, a); }).length,
+    [model.lots, acct, filter],
+  );
   const disposals = model.ytdDisposals.filter((d) => visible(d.account_id)).sort((a, b) => b.sell_date.localeCompare(a.sell_date) || b.id - a.id);
   const realizedWash = model.washFlags.filter((f) => f.kind === 'REALIZED' && visible(f.account_id) && f.ref_date >= `${model.asOf.slice(0, 4)}-01-01`);
   const warnings = model.state.warnings;
   const totals = disposals.reduce((t, d) => ({ p: t.p + d.proceeds_total, c: t.c + d.cost_basis_total, g: t.g + d.realized_gl }), { p: 0, c: 0, g: 0 });
 
+  const exportTaxableCsv = () => {
+    const { csv, lotCount, accountCount } = buildTaxableLotsCsv(model, filter);
+    const slug = filter.owner === 'ALL' ? 'household' : filter.owner.toLowerCase();
+    const filename = `contra-taxable-lots-${slug}-${model.asOf}.csv`;
+    downloadBytes(filename, csv, 'text/csv;charset=utf-8');
+    notify(`Exported ${lotCount} taxable lot${lotCount === 1 ? '' : 's'} (${accountCount} account${accountCount === 1 ? '' : 's'}) with LLM instructions`);
+  };
+
   return (
     <div className="space-y-4 pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-white px-4 py-3">
+        <div>
+          <p className="text-xs font-bold text-ink">AI Tax-Lot Analysis Export</p>
+          <p className="text-[11px] text-muted">
+            Downloads all {taxableLotsCount} open taxable lot{taxableLotsCount === 1 ? '' : 's'} with embedded LLM instructions at the top — just upload the CSV with zero typing.
+          </p>
+        </div>
+        <Button variant="primary" size="sm" disabled={taxableLotsCount === 0} onClick={exportTaxableCsv}>
+          <IconIngest className="h-3.5 w-3.5" />
+          Export Taxable Lots CSV (for LLM)
+        </Button>
+      </div>
+
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Tile label="Short-Term Realized" value={usd(s.realized_st, { sign: true })} cls={tone(s.realized_st)} sub="Held ≤ 365 days" />
         <Tile label="Long-Term Realized" value={usd(s.realized_lt, { sign: true })} cls={tone(s.realized_lt)} sub="Held > 365 days" />

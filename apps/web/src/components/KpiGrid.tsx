@@ -1,10 +1,10 @@
 /**
  * components/KpiGrid.tsx — Asymmetric KPI grid: hero Total Portfolio Value card (sparkline,
  * Since-Last-Snapshot delta, Tax-Free / Pre-Tax / Taxable breakup, Unrealized Equity G/L)
- * + 3 compact cards (Cash/Margin, Equities, YTD Realized).
+ * + 3 compact cards on the right (Est. CA Year-End Tax, Cash/Margin, YTD Realized).
  */
 import { useMemo } from 'react';
-import { buildHistory, lastSnapshotDelta, summarize, taxTreatmentBreakdown } from '@contra/core';
+import { buildHistory, estimateCaTaxLiability, lastSnapshotDelta, summarize, taxTreatmentBreakdown } from '@contra/core';
 import { useContra } from '../db/store';
 import { fmtDate, pct, tone, usd } from '../lib/format';
 import { TAX_COLOR, TAX_DESC, TAX_LABEL } from '../lib/labels';
@@ -19,6 +19,7 @@ function Label({ children }: { children: React.ReactNode }) {
 export function KpiGrid() {
   const { model, filter, data, asOf, priceRefresh, actions } = useContra();
   const s = useMemo(() => summarize(model, filter), [model, filter]);
+  const taxEst = useMemo(() => estimateCaTaxLiability(model, data.transactions, filter), [model, data.transactions, filter]);
   const taxSlices = useMemo(() => taxTreatmentBreakdown(model, filter), [model, filter]);
   const delta = useMemo(() => lastSnapshotDelta(data.snapshots, filter, s.net_value, asOf), [data.snapshots, filter, s.net_value, asOf]);
   const spark = useMemo(
@@ -117,6 +118,27 @@ export function KpiGrid() {
 
       <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-1">
         <Card className="p-4">
+          <div
+            title={`California >$1M W-2 estimate (Taxable accounts only):\n• ST Gains & Interest: 54.1% (37% Fed + 3.8% NIIT + 13.3% CA)\n• LT Gains & Qual. Div: 37.1% (20% Fed + 3.8% NIIT + 13.3% CA)\n• Net Cap Loss Offset: capped at $3,000/yr at 50.3% (37% Fed + 13.3% CA)\n• Wash-sale disallowed losses excluded (${usd(taxEst.wash_disallowed)})`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <Label>Est. {taxEst.year} Tax (Taxable)</Label>
+              <Badge tone="indigo">CA · &gt;$1M W2</Badge>
+            </div>
+            <p className={`mt-1 text-xl font-bold ${taxEst.total_tax > 0 ? 'text-neg' : taxEst.total_tax < 0 ? 'text-pos' : ''}`}>
+              {taxEst.total_tax < 0 ? usd(taxEst.total_tax, { sign: true }) : usd(taxEst.total_tax)}
+            </p>
+            <p className="mt-0.5 text-xs text-muted">
+              Gains tax <span className={taxEst.cap_gains_tax > 0 ? 'text-neg' : taxEst.cap_gains_tax < 0 ? 'text-pos' : ''}>{usd(taxEst.cap_gains_tax, { sign: taxEst.cap_gains_tax < 0 })}</span>
+              {' · '}Div/Int tax {usd(taxEst.div_int_tax)}
+              {taxEst.qualified_dividends + taxEst.ordinary_interest > 0
+                ? ` (on ${usd(taxEst.qualified_dividends + taxEst.ordinary_interest)})`
+                : ''}
+              {taxEst.loss_carryforward > 0 ? ` · ${usd(taxEst.loss_carryforward)} carryfwd` : ''}
+            </p>
+          </div>
+        </Card>
+        <Card className="p-4">
           <div className="flex items-center justify-between gap-2">
             <Label>Cash / Margin Balance</Label>
             {s.cash < 0 && <Badge tone="neg">Margin debit</Badge>}
@@ -127,11 +149,6 @@ export function KpiGrid() {
               ? `${marginAccts} account${marginAccts === 1 ? '' : 's'} on margin · ${usd(s.margin_debit)} borrowed, deducted from net value`
               : 'Settled cash across accounts'}
           </p>
-        </Card>
-        <Card className="p-4">
-          <Label>Equities Value</Label>
-          <p className="mt-1 text-xl font-bold">{usd(s.equities)}</p>
-          <p className="mt-0.5 text-xs text-muted">Cost basis {usd(s.cost_basis)}</p>
         </Card>
         <Card className="p-4">
           <div className="flex items-center justify-between gap-2">

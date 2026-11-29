@@ -2,15 +2,29 @@
  * prompt-generator.ts — Copy-ready prompts for EXTERNAL LLM/offline tools. Contra itself never
  * calls an LLM or network API; users paste the tool's CSV output back into the ingestion helper.
  */
-import type { Account, Category, Owner } from './types';
+import type { Account, Category, Owner, TaxTreatment } from './types';
 
 export interface AccountWatermark {
   id: string;
   owner: Owner;
   name: string;
   category: Category;
+  tax_treatment?: TaxTreatment;
   /** MAX(tx_date) already in the ledger for this account, or null if empty. */
   watermark: string | null;
+}
+
+export interface MasterPromptOptions {
+  /** Existing accounts in Contra (with their latest tx_date watermark). */
+  accounts: readonly AccountWatermark[];
+  /** Current date in Contra (YYYY-MM-DD). */
+  asOfDate: string;
+  /** Optional owner focus (omit or empty for any/multi-owner). */
+  owner?: Owner | '';
+  /** Optional brokerage hint (e.g. "Fidelity", "Webull", "Robinhood", "Merrill", "Vanguard"). */
+  provider?: string;
+  /** Optional expected brokerage totals supplied by the user for mandatory reconciliation. */
+  expectedTotals?: string;
 }
 
 export const TRANSACTION_CSV_HEADER =
@@ -191,4 +205,100 @@ export function buildHoldingsPrompt(
 export function buildHoldingsSeedPrompt(owner: Owner, accountName: string, category: Category): string {
   const id = accountName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'account';
   return buildHoldingsPrompt([{ id, owner, name: accountName, category }], id);
+}
+
+/**
+ * Master all-in-one prompt for external LLMs. Accepts any mix of brokerage statements (PDF),
+ * positions/tax-lot/activity CSVs, spreadsheets, and screenshots, reconciles every account
+ * against reported brokerage totals, and returns step-by-step Contra paste instructions + CSVs.
+ */
+export function buildMasterIngestPrompt(opts: MasterPromptOptions): string {
+  const { accounts, asOfDate, owner, provider, expectedTotals } = opts;
+
+  const focusLines: string[] = [];
+  if (owner) focusLines.push(`- Target owner: ${owner}`);
+  if (provider) focusLines.push(`- Brokerage / provider: ${provider}`);
+  if (expectedTotals && expectedTotals.trim()) {
+    focusLines.push(`- User-reported brokerage totals to reconcile against:\n  ${expectedTotals.trim().replace(/\n/g, '\n  ')}`);
+  }
+
+  const existingAcctLines =
+    accounts.length > 0
+      ? accounts.map((a) => {
+          const tax = a.tax_treatment ? ` · ${a.tax_treatment}` : '';
+          const wm = a.watermark ? ` · latest tx ${a.watermark}` : ' · empty';
+          return `- ${a.id} | "${a.name}" (${a.owner} · ${a.category}${tax}${wm})`;
+        })
+      : ['- (No accounts exist in Contra yet — propose clean kebab-case account_ids.)'];
+
+  return [
+    'You are a precision financial data extraction & reconciliation assistant for **Contra**, a private, strictly zero-PII family portfolio and tax-lot tracker.',
+    '',
+    'I am attaching one or more brokerage files (any mix of monthly/quarterly PDF statements, Positions CSVs, per-ticker Tax Lot CSVs, Activity/Orders CSVs, spreadsheets, or screenshots of positions/prices).',
+    'Your job is to:',
+    '1. Extract clean, zero-PII Contra CSVs (Security Prices, Holdings Baseline, and — if transaction history is attached — Transactions).',
+    '2. **Reconcile your extracted math against the brokerage’s reported overall account total(s)** BEFORE giving me the CSVs, and verify every penny/dollar.',
+    '3. Give me **exact, step-by-step instructions** on what to create/delete/paste in Contra so I can ingest everything without errors or double-counting.',
+    '',
+    '## 1. Current Contra Context',
+    `- Today / As-Of Date: ${asOfDate}`,
+    '- Household owners: Mudit, Aditi, Arth (minor, age 16).',
+    '- Categories & Tax Tags:',
+    '  - Non-Retirement → TAXABLE (Individual / Joint / TOD brokerage)',
+    '  - Retirement → PRE_TAX (401k, Traditional/Rollover/SEP IRA, BrokerageLink) OR TAX_FREE (Roth IRA)',
+    '  - Education → TAX_FREE (529 Plan) OR TAXABLE (UTMA / Custodial)',
+    '- Existing Contra accounts (reuse an exact account_id below ONLY if the attached file belongs to that same account; otherwise propose a new kebab-case slug like "aditi-webull-brokerage"):',
+    ...existingAcctLines,
+    ...(focusLines.length > 0 ? ['', '## 2. Specific Context for This Upload', ...focusLines] : []),
+    '',
+    '## 3. Strict Zero-PII & Data Integrity Rules',
+    '- **STRICTLY ZERO PII:** NEVER output account numbers, last-4 digits, SSNs, addresses, emails, phone numbers, or institution login info in any table, CSV, or note. Map raw account numbers to clean PII-free slugs (e.g. `aditi-fidelity-individual`).',
+    '- **Never fabricate history or guess missing numbers:** Only use values present in the attached files/screenshots. Flag anything missing clearly.',
+    '- **Combine summary + granular tax-lot files without double-counting:**',
+    '  - If I provide BOTH a summary Positions export AND per-ticker Tax Lot CSVs (e.g. Fidelity `Portfolio_Positions` + `VTI_Tax_Lots`, `QQQ_Tax_Lots`, `FSKAX_Tax_Lots`), use the granular tax-lot rows for those tickers (keeping every lot’s exact `acquired_date` and `cost_basis_per_share` for Short/Long-Term & TLH) and use the summary Positions file for the remaining tickers.',
+    '  - Cross-check that `SUM(tax-lot shares)` equals the summary position’s total shares for each ticker.',
+    '- **Combine statement PDF + newer screenshot cleanly:** If a statement PDF gives exact shares, cost basis, and cash/margin, while a newer screenshot gives updated live prices, use the statement for shares/cost/cash and the screenshot for the latest prices — and explicitly note the holdings date vs. price date.',
+    '- **Core cash & money-market sweeps MUST be `CASH` (never equity lots):**',
+    '  - Treat settlement / money-market / sweep funds (`SPAXX`, `SPAXX**`, `FDRXX`, `FCASH`, `VMFXX`, `TTTXX`, Bank Deposit Program, Core Cash) as a `CASH` row (`ticker=CASH, shares=<USD balance>, cost_basis_per_share=1, acquired_date=<asOfDate>`). Combine multiple core cash lines in the same account into a single `CASH` row.',
+    '  - Represent a **margin debit / margin loan** as a **NEGATIVE** `CASH` row (e.g. `shares = -44235.12`, `cost_basis_per_share = 1`).',
+    '- **Cost basis precision:** Compute `cost_basis_per_share = total_lot_cost / shares` to 4–6 decimal places so `shares × cost_basis_per_share` reproduces exact total cost basis. If cost basis is genuinely missing (e.g. ACAT transfer), set `0` and flag it under follow-ups.',
+    '- **Brokerage-specific rules:**',
+    '  - *Fidelity:* Strip trailing `**` from symbols (`SPAXX**` → `CASH`). Keep non-public 401(k)/529 symbols (e.g. `NH1000908`) with their statement NAV in the Prices CSV. Note any pending/unsettled contribution that explains a balance gap.',
+    '  - *Webull:* Monthly Statement PDF has exact shares, cost basis, and cash/margin; Orders CSV omits dividends/ACH/margin interest. Separate Individual vs. IRA accounts.',
+    '  - *Robinhood:* Keep Individual vs. Roth IRA separate. For `SPL` stock splits, `SPLIT` `shares` MUST be the TOTAL post-split multiplier `(held + added) / held` (e.g. `8` for 8-for-1, `20` for 20-for-1 — NEVER `ratio - 1`). Keep separate `CDIV` (`DIVIDEND`, `+cash`) and reinvestment (`BUY`, `-cash`) rows so cash nets to 0.',
+    '  - *Merrill / Vanguard:* Treat sweep / settlement funds (`VMFXX`, Bank Deposit Program) as `CASH`; separate Taxable vs. IRA accounts.',
+    '',
+    '## 4. Mandatory Reconciliation Check (DO THIS BEFORE OUTPUTTING CSVs)',
+    'For EVERY account found in the files, calculate:',
+    '- `Equity Value = SUM(shares × price)` using the prices in your Security Prices CSV',
+    '- `Cash / Margin = CASH row balance` (+ for cash, − for margin debit)',
+    '- `Computed Net Value = Equity Value + Cash / Margin`',
+    '- `Computed Cost Basis = SUM(shares × cost_basis_per_share)` (for equity lots)',
+    '- `Computed Unrealized G/L = Equity Value − Computed Cost Basis`',
+    '',
+    'Compare `Computed Net Value` against the **Brokerage Reported Account Total** (from the statement/screenshot or the totals I gave above):',
+    '- If `|Diff| > $1.00`, STOP and diagnose why (missing cash/sweep row, wrong margin sign, double-counted ticker, price date mismatch between statement and live screenshot, pending deposit/dividend, or share rounding). Fix any extraction mistake BEFORE printing the CSVs, or explicitly explain the exact dollar cause of any real timing/price difference.',
+    '- Also compute the **Grand Total** across all accounts in this batch.',
+    '',
+    '## 5. Exact CSV Schemas Required by Contra',
+    'No currency symbols (`$`), no commas inside numbers, no parentheses for negatives (use `-1234.56`), dates strictly `YYYY-MM-DD`:',
+    '- **CSV 1 — Security Prices** (for `Ingest / Prompts → 1 · Security Prices`):',
+    '  Header: `ticker,price,updated_date`',
+    '  (One row per unique equity/fund ticker; omit `CASH`; omit tickers with no known price rather than guessing.)',
+    '- **CSV 2 — Holdings Baseline** (for `Ingest / Prompts → 3 · Holdings Baseline`):',
+    `  Header: \`${HOLDINGS_CSV_HEADER}\``,
+    '  (One row per open tax lot + one `CASH` row per account with non-zero cash or margin.)',
+    '- **CSV 3 — Transactions** (ONLY if transaction history is attached; for `Ingest / Prompts → 2 · Transactions`):',
+    `  Header: \`${TRANSACTION_CSV_HEADER}\``,
+    '  (`tx_type` in `BUY, SELL, DIVIDEND, DRIP, TRANSFER_IN, TRANSFER_OUT, MARGIN_DRAW, MARGIN_INTEREST, FEE, SPLIT`; `shares` always positive; `cash_impact` signed `+` cash in / `-` cash out.)',
+    '',
+    '## 6. Required Response Format',
+    'Structure your answer in this exact order:',
+    '1. **Reconciliation Summary Table** — Markdown table with columns: `Account (Contra ID) | Brokerage Total | Computed Net Value | Diff | Cost Basis | Unrealized G/L | Status`. Include a **Total** row and brief notes explaining any non-zero diff.',
+    '2. **Step 1 — Accounts Setup (in Contra → Settings)** — Tell me which existing `account_id`s are reused, any new accounts to create (`Name`, `Owner`, `Category`, `Tax Tag`, and expected `account_id`), and whether any old/duplicate account should be deleted first.',
+    '3. **Step 2 — Paste Security Prices** — Exact click path (`Ingest / Prompts → 1 · Security Prices → Paste → Commit`) + fenced ```csv block.',
+    '4. **Step 3 — Paste Holdings Baseline** — Exact click path (`Ingest / Prompts → 3 · Holdings Baseline → Select "All accounts" → Paste → Seed`) + fenced ```csv block.',
+    '5. **Step 4 — Paste Transactions (only if history was attached)** — Exact click path (`Ingest / Prompts → 2 · Transactions`), explicitly advising whether to keep **"Skip pre-baseline rows"** checked or click **"Replace opening baseline & commit"**, + fenced ```csv block.',
+    '6. **Step 5 — What You Should See & Follow-Ups** — Expected Net Value & Unrealized G/L per account in Contra after pasting, plus any follow-up actions (e.g. `$0` cost basis lots to edit in **Actions**, stock splits to verify, or non-live mutual funds/401k tickers).',
+  ].join('\n');
 }

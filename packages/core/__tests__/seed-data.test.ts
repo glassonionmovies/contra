@@ -2,7 +2,7 @@
  * seed-data.test.ts — The built-in demo household has every scenario the dashboard must showcase.
  */
 import { describe, expect, it } from 'vitest';
-import { buildSeedDataset, buildWeeklyCapitalFlow, computePortfolio, summarize, summarizeEquities, previewIngestion, SEED_TRANSACTIONS_RAW } from '../src';
+import { buildSeedDataset, buildTaxableLotsCsv, buildWeeklyCapitalFlow, computePortfolio, estimateCaTaxLiability, summarize, summarizeEquities, previewIngestion, SEED_TRANSACTIONS_RAW } from '../src';
 
 const seed = buildSeedDataset();
 const model = computePortfolio(seed.accounts, seed.transactions, seed.prices, seed.asOf);
@@ -78,5 +78,40 @@ describe('seed dataset', () => {
     expect(flow.totals.buys).toBeGreaterThan(0);
     expect(flow.totals.dividends).toBeGreaterThan(0);
     expect(flow.totals.fees_and_interest).toBeLessThan(0);
+  });
+
+  it('exports taxable open tax lots CSV with LLM instruction preamble and excludes retirement lots', () => {
+    const exp = buildTaxableLotsCsv(model, ALL);
+    expect(exp.accountCount).toBeGreaterThan(0);
+    expect(exp.lotCount).toBeGreaterThan(0);
+    expect(exp.csv).toContain('# LLM TAX-LOT ANALYSIS INSTRUCTIONS');
+    expect(exp.csv).toContain('# YOUR TASK — IDENTIFY THE MOST IMPORTANT ACTIONS');
+    expect(exp.csv).toContain('# --- DATA START ---');
+    expect(exp.csv).toContain('account_id,account_name,owner,category,tax_treatment,ticker,open_date');
+    const dataLines = exp.csv
+      .split('\n')
+      .filter((line) => line.trim() && !line.startsWith('#'));
+    // header + lotCount rows
+    expect(dataLines.length).toBe(exp.lotCount + 1);
+    // Ensure only TAXABLE rows appear (no PRE_TAX or TAX_FREE)
+    for (const row of dataLines.slice(1)) {
+      expect(row).toContain(',TAXABLE,');
+      expect(row).not.toContain(',PRE_TAX,');
+      expect(row).not.toContain(',TAX_FREE,');
+    }
+  });
+
+  it('estimates CA >$1M W-2 year-end tax liability strictly from TAXABLE accounts', () => {
+    const est = estimateCaTaxLiability(model, seed.transactions, ALL);
+    expect(est.year).toBe(seed.asOf.slice(0, 4));
+    expect(est.taxable_account_count).toBeGreaterThan(0);
+    expect(est.qualified_dividends).toBeGreaterThan(0);
+    expect(est.div_int_tax).toBeGreaterThan(0);
+    expect(est.total_tax).toBeCloseTo(est.cap_gains_tax + est.div_int_tax, 2);
+
+    // Filtering to Retirement only must yield $0 taxable liability
+    const retOnly = estimateCaTaxLiability(model, seed.transactions, { owner: 'ALL', category: 'Retirement' });
+    expect(retOnly.taxable_account_count).toBe(0);
+    expect(retOnly.total_tax).toBe(0);
   });
 });
