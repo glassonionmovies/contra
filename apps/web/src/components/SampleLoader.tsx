@@ -30,7 +30,7 @@ export function useSampleLoaders() {
 }
 
 export function EmptyState({ onIngest }: { onIngest: () => void }) {
-  const { loadSample, loadDemo } = useSampleLoaders();
+  const { loadDemo } = useSampleLoaders();
   return (
     <section className="card mx-auto max-w-2xl p-8 text-center" aria-label="Empty database">
       <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-primary">
@@ -38,14 +38,13 @@ export function EmptyState({ onIngest }: { onIngest: () => void }) {
       </div>
       <h2 className="text-lg font-extrabold tracking-tight">Your database is empty</h2>
       <p className="mx-auto mt-2 max-w-md text-[13px] leading-relaxed text-muted">
-        Contra keeps everything on this device in a private SQLite database. Load the sample household to explore, or seed your own accounts from a positions screenshot.
+        Contra keeps everything on this device in a private SQLite database. Load the sample household (John, Jane &amp; Adam) to explore, or open Ingest / Prompts to add your own accounts.
       </p>
       <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-        <Button variant="primary" onClick={loadSample}>Load Sample Data</Button>
+        <Button variant="primary" onClick={loadDemo}>Load Sample Household</Button>
         <Button onClick={onIngest}>Open Ingest / Prompts</Button>
-        <Button variant="ghost" onClick={loadDemo}>Load extended demo</Button>
       </div>
-      <p className="mt-4 text-[11px] text-muted">Sample Data ingests <code>samples/opening_lots.csv</code>, <code>transactions_delta.csv</code> and <code>security_prices.csv</code>, then records an initial valuation snapshot.</p>
+      <p className="mt-4 text-[11px] text-muted">Sample Household loads 10 demo accounts across John, Jane, and Adam with tax lots, margin, TLH candidates, wash-sale flags, and valuation snapshots.</p>
     </section>
   );
 }
