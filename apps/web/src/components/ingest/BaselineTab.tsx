@@ -6,7 +6,6 @@
 import { useMemo, useState } from 'react';
 import {
   CATEGORIES,
-  OWNERS,
   TAX_TREATMENTS,
   buildHoldingsPrompt,
   buildMultiOpeningTransactions,
@@ -32,10 +31,10 @@ const ALL = '';
 const NEW = '__new__';
 
 export function BaselineTab() {
-  const { model, data, asOf, existingFingerprints, actions, notify } = useContra();
+  const { model, data, owners, asOf, existingFingerprints, actions, notify } = useContra();
   const [mode, setMode] = useState<'seed' | 'reconcile'>('seed');
   const [sel, setSel] = useState<string>(ALL);
-  const [owner, setOwner] = useState<Owner>('Mudit');
+  const [owner, setOwner] = useState<Owner>(() => owners[0] ?? 'Primary');
   const [category, setCategory] = useState<Category>('Non-Retirement');
   const [taxTreatment, setTaxTreatment] = useState<TaxTreatment>('TAXABLE');
   const [name, setName] = useState('');
@@ -162,7 +161,7 @@ export function BaselineTab() {
         </Field>
         {isNew && (
           <div className="grid grid-cols-3 gap-3">
-            <Field label="Owner"><select className="input" value={owner} onChange={(e) => setOwner(e.target.value as Owner)}>{OWNERS.map((o) => <option key={o} value={o}>{ownerLabel(o)}</option>)}</select></Field>
+            <Field label="Owner"><select className="input" value={owners.includes(owner) ? owner : (owners[0] ?? 'Primary')} onChange={(e) => setOwner(e.target.value as Owner)}>{owners.map((o) => <option key={o} value={o}>{ownerLabel(o)}</option>)}</select></Field>
             <Field label="Category">
               <select
                 className="input"
@@ -189,7 +188,7 @@ export function BaselineTab() {
                   setName(e.target.value);
                   setTaxTreatment(inferTaxTreatment(e.target.value, category));
                 }}
-                placeholder="e.g. Aditi Roth IRA"
+                placeholder="e.g. Roth IRA"
               />
             </Field>
           </div>
@@ -215,7 +214,7 @@ export function BaselineTab() {
           value={text}
           onChange={(e) => setText(e.target.value)}
           spellCheck={false}
-          placeholder={'account_id,ticker,shares,cost_basis_per_share,acquired_date\nmudit-brokerage,VTI,120,218.50,2023-06-12\nmudit-brokerage,CASH,5000,1,2026-11-26'}
+          placeholder={'account_id,ticker,shares,cost_basis_per_share,acquired_date\nprimary-brokerage,VTI,120,218.50,2023-06-12\nprimary-brokerage,CASH,5000,1,2026-11-26'}
         />
         {parsed.errors.length > 0 && <ul className="mt-2 list-disc space-y-0.5 pl-5 text-xs text-neg">{parsed.errors.slice(0, 5).map((e) => <li key={e}>{e}</li>)}</ul>}
         {rowsMissingAccount && (

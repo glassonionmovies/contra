@@ -24,6 +24,7 @@ import {
   commitPreview,
   computePortfolio,
   decryptBytes,
+  deriveOwners,
   encryptBytes,
   inferTaxTreatment,
   isVaultText,
@@ -56,6 +57,7 @@ import {
   insertTransactions,
   openDb,
   readAll,
+  renameOwnerInDb,
   setAppSetting,
   updateAccount,
   updateAccountTaxTreatment,
@@ -107,6 +109,8 @@ export interface ContraStore {
   status: 'loading' | 'locked' | 'ready' | 'error';
   error: string | null;
   data: DbData;
+  /** Active household members (configured in Settings + any owners present in accounts). */
+  owners: string[];
   asOf: string;
   model: PortfolioModel;
   filter: Filter;
@@ -128,6 +132,9 @@ export interface ContraStore {
     updateAccount: (oldId: string, patch: AccountPatch) => void;
     deleteAccount: (accountId: string) => void;
     setAccountTaxTreatment: (accountId: string, taxTreatment: TaxTreatment) => void;
+    addOwner: (name: string) => void;
+    renameOwner: (oldName: string, newName: string) => void;
+    removeOwner: (name: string) => void;
     commitTransactions: (rows: readonly IngestionPreviewRow[]) => number;
     replaceOpeningLotsAndCommit: (accountIds: readonly string[], rows: readonly IngestionPreviewRow[]) => { removedOpening: number; committed: number };
     addManualTransaction: (tx: NewTransaction) => void;
@@ -190,6 +197,19 @@ export function ContraProvider({ children }: { children: ReactNode }) {
     [data, asOf],
   );
   const existingFingerprints = useMemo(() => new Set(data.transactions.map((t) => t.tx_fingerprint)), [data.transactions]);
+  const owners = useMemo(() => {
+    let configured: string[] = [];
+    if (data.settings.household_members) {
+      try {
+        const parsed = JSON.parse(data.settings.household_members);
+        if (Array.isArray(parsed)) configured = parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+      } catch {
+        configured = [];
+      }
+    }
+    const merged = deriveOwners(data.accounts, configured);
+    return merged.length > 0 ? merged : ['Primary', 'Partner'];
+  }, [data.accounts, data.settings.household_members]);
 
   const notify = useCallback((msg: string, tone: Toast['tone'] = 'ok') => {
     const id = ++toastId.current;
@@ -403,6 +423,41 @@ export function ContraProvider({ children }: { children: ReactNode }) {
       deleteAccount: (accountId) => mutate((db) => deleteAccount(db, accountId)),
       setAccountTaxTreatment: (accountId, taxTreatment) =>
         mutate((db) => updateAccountTaxTreatment(db, accountId, taxTreatment)),
+      addOwner: (name) => {
+        const clean = name.trim();
+        if (!clean) throw new Error('Member name cannot be empty');
+        if (owners.some((o) => o.toLowerCase() === clean.toLowerCase())) {
+          throw new Error(`"${clean}" is already in Household Members`);
+        }
+        const next = [...owners, clean];
+        mutate((db) => setAppSetting(db, 'household_members', JSON.stringify(next)));
+      },
+      renameOwner: (oldName, newName) => {
+        const from = oldName.trim();
+        const to = newName.trim();
+        if (!to) throw new Error('Member name cannot be empty');
+        if (from === to) return;
+        if (owners.some((o) => o !== from && o.toLowerCase() === to.toLowerCase())) {
+          throw new Error(`"${to}" is already in Household Members`);
+        }
+        const next = owners.map((o) => (o === from ? to : o));
+        mutate((db) => {
+          renameOwnerInDb(db, from, to);
+          setAppSetting(db, 'household_members', JSON.stringify(next));
+        });
+        setFilter((f) => (f.owner === from ? { ...f, owner: to } : f));
+      },
+      removeOwner: (name) => {
+        if (data.accounts.some((a) => a.owner === name)) {
+          throw new Error(`Reassign or delete accounts owned by "${name}" first`);
+        }
+        if (owners.length <= 1) {
+          throw new Error('Keep at least one household member');
+        }
+        const next = owners.filter((o) => o !== name);
+        mutate((db) => setAppSetting(db, 'household_members', JSON.stringify(next)));
+        setFilter((f) => (f.owner === name ? { ...f, owner: 'ALL' } : f));
+      },
       commitTransactions: (rows) =>
         mutate((db) => {
           const committed = commitPreview(rows, 0);
@@ -503,7 +558,7 @@ export function ContraProvider({ children }: { children: ReactNode }) {
         window.location.reload();
       },
     }),
-    [loadSample, loadExtendedDemo, mutate, snapshotInto, swapDb, dirty, refreshLivePrices],
+    [loadSample, loadExtendedDemo, mutate, snapshotInto, swapDb, dirty, refreshLivePrices, owners, data.accounts],
   );
 
   // Automatic periodic live price refresh when a Finnhub key is configured and the tab is visible.
@@ -534,7 +589,7 @@ export function ContraProvider({ children }: { children: ReactNode }) {
   };
 
   const value: ContraStore = {
-    status, error, data, asOf, model, filter, setFilter, existingFingerprints,
+    status, error, data, owners, asOf, model, filter, setFilter, existingFingerprints,
     hasVault, vaultSavedAt, dirty, autosave, priceRefresh, toasts, notify, actions,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

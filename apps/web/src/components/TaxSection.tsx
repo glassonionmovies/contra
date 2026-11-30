@@ -99,7 +99,7 @@ export function TaxSection() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
           <div>
             <h3 className="text-sm font-bold">Tax-Loss Harvesting Scanner</h3>
-            <p className="text-xs text-muted">Non-Retirement open lots with unrealized losses · wash-sale check across Mudit, Aditi and Arth (±30 days)</p>
+            <p className="text-xs text-muted">Non-Retirement open lots with unrealized losses · wash-sale check across all household accounts (±30 days)</p>
           </div>
           <Badge tone="amber">{tlh.length} candidate{tlh.length === 1 ? '' : 's'}</Badge>
         </div>

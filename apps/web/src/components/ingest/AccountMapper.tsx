@@ -4,14 +4,17 @@
  * by owner/type/name tokens, and lets the user map or create each account in one click.
  */
 import { useState } from 'react';
-import { CATEGORIES, OWNERS, TAX_TREATMENTS, inferTaxTreatment, type Account, type Category, type Owner, type TaxTreatment } from '@contra/core';
+import { CATEGORIES, TAX_TREATMENTS, inferTaxTreatment, type Account, type Category, type Owner, type TaxTreatment } from '@contra/core';
+import { useContra } from '../../db/store';
 import { ownerLabel, TAX_LABEL } from '../../lib/labels';
 import { Button } from '../ui';
 
-export function guessOwner(label: string): Owner {
-  if (/aditi/i.test(label)) return 'Aditi';
-  if (/arth/i.test(label)) return 'Arth';
-  return 'Mudit';
+export function guessOwner(label: string, owners: readonly string[]): Owner {
+  const lower = label.toLowerCase();
+  for (const o of owners) {
+    if (o && lower.includes(o.toLowerCase())) return o;
+  }
+  return owners[0] ?? 'Primary';
 }
 
 export function guessCategory(label: string): Category {
@@ -73,6 +76,7 @@ export function AccountMapper({
   onAliasChange: (label: string, targetId: string) => void;
   onCreateAccount: (a: { owner: Owner; category: Category; tax_treatment: TaxTreatment; name: string }) => void;
 }) {
+  const { owners } = useContra();
   const [drafts, setDrafts] = useState<Record<string, { owner: Owner; category: Category; tax_treatment: TaxTreatment }>>({});
   if (unknownLabels.length === 0) return null;
 
@@ -80,7 +84,7 @@ export function AccountMapper({
   const draftOf = (label: string) => {
     if (drafts[label]) return drafts[label];
     const cat = guessCategory(label);
-    return { owner: guessOwner(label), category: cat, tax_treatment: inferTaxTreatment(label, cat) };
+    return { owner: guessOwner(label, owners), category: cat, tax_treatment: inferTaxTreatment(label, cat) };
   };
 
   return (
@@ -139,7 +143,7 @@ export function AccountMapper({
                       value={d.owner}
                       onChange={(e) => setDrafts((x) => ({ ...x, [label]: { ...d, owner: e.target.value as Owner } }))}
                     >
-                      {OWNERS.map((o) => <option key={o} value={o}>{ownerLabel(o)}</option>)}
+                      {owners.map((o) => <option key={o} value={o}>{ownerLabel(o)}</option>)}
                     </select>
                     <select
                       aria-label={`Category for ${label}`}

@@ -2,11 +2,11 @@
  * components/Header.tsx — Sticky compact header: logo, Prices badge, vault status pill, primary
  * actions (Snapshot / Ingest / Vault) and the Owner × Category segmented filter strip.
  */
-import { CATEGORIES, OWNERS, type Category, type Owner } from '@contra/core';
+import { CATEGORIES, type Category, type Owner } from '@contra/core';
 import { useContra } from '../db/store';
 import { fmtDate } from '../lib/format';
 import { ownerLabel } from '../lib/labels';
-import { IconCamera, IconIngest, IconRefresh, IconSettings, IconShield, IconVault, LogoMark } from './icons';
+import { IconCamera, IconHelp, IconIngest, IconRefresh, IconSettings, IconShield, IconVault, LogoMark } from './icons';
 import { Badge, Button, Segmented } from './ui';
 
 export function StatusBadges() {
@@ -50,9 +50,9 @@ export function StatusBadges() {
   );
 }
 
-export function Header({ onIngest, onVault, onSettings }: { onIngest: () => void; onVault: () => void; onSettings: () => void }) {
-  const { filter, setFilter, actions, notify, data } = useContra();
-  const ownerOpts = [{ value: 'ALL' as const, label: 'All Family' }, ...OWNERS.map((o) => ({ value: o as Owner | 'ALL', label: ownerLabel(o) }))];
+export function Header({ onIngest, onVault, onSettings, onHelp }: { onIngest: () => void; onVault: () => void; onSettings: () => void; onHelp: () => void }) {
+  const { filter, setFilter, actions, notify, data, owners } = useContra();
+  const ownerOpts = [{ value: 'ALL' as const, label: 'All Family' }, ...owners.map((o) => ({ value: o as Owner | 'ALL', label: ownerLabel(o) }))];
   const catOpts = [{ value: 'ALL' as const, label: 'All Categories' }, ...CATEGORIES.map((c) => ({ value: c as Category | 'ALL', label: c }))];
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-white/90 backdrop-blur supports-[backdrop-filter]:bg-white/80" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
@@ -88,8 +88,11 @@ export function Header({ onIngest, onVault, onSettings }: { onIngest: () => void
               <IconVault /> <span className="hidden sm:inline">Vault / .db</span>
               <span className="hidden min-[400px]:inline sm:hidden">Vault</span>
             </Button>
-            <Button className="px-2.5 sm:px-3.5" onClick={onSettings} aria-label="Account settings" title="Account settings">
+            <Button className="px-2.5 sm:px-3.5" onClick={onSettings} aria-label="Account settings" title="Settings">
               <IconSettings /> <span className="hidden lg:inline">Settings</span>
+            </Button>
+            <Button className="px-2 sm:px-2.5" onClick={onHelp} aria-label="Help and quick start guide" title="Help & Quick Start">
+              <IconHelp />
             </Button>
           </div>
         </div>

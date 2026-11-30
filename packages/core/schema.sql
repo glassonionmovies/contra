@@ -3,7 +3,7 @@
 
 CREATE TABLE IF NOT EXISTS accounts (
     id            TEXT PRIMARY KEY,
-    owner         TEXT NOT NULL CHECK (owner IN ('Mudit', 'Aditi', 'Arth')),
+    owner         TEXT NOT NULL,
     category      TEXT NOT NULL CHECK (category IN ('Retirement', 'Non-Retirement', 'Education')),
     tax_treatment TEXT NOT NULL DEFAULT 'TAXABLE' CHECK (tax_treatment IN ('PRE_TAX', 'TAX_FREE', 'TAXABLE')),
     name          TEXT NOT NULL,

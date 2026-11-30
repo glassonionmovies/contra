@@ -3,7 +3,7 @@
  */
 import type { Category, Owner, TaxTreatment } from '@contra/core';
 
-export const ownerLabel = (o: Owner | 'ALL') => (o === 'ALL' ? 'All Family' : o === 'Arth' ? 'Arth (16)' : o);
+export const ownerLabel = (o: Owner | 'ALL') => (o === 'ALL' ? 'All Family' : o);
 
 export const CATEGORY_COLOR: Record<Category, string> = {
   Retirement: '#5145E9',

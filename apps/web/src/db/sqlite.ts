@@ -44,6 +44,32 @@ function bootstrap(db: Database): Database {
     for (const a of existing) st.run([inferTaxTreatment(a.name, a.category), a.id]);
     st.free();
   }
+  // Seamless migration: drop legacy hardcoded CHECK (owner IN (...)) constraint so any household member name works.
+  const ddl = rows<{ sql: string }>(db, "SELECT sql FROM sqlite_master WHERE type='table' AND name='accounts'")[0]?.sql ?? '';
+  if (/CHECK\s*\(\s*owner\s+IN/i.test(ddl)) {
+    db.run('PRAGMA foreign_keys = OFF;');
+    db.run('BEGIN');
+    try {
+      db.run(`CREATE TABLE accounts_new (
+        id            TEXT PRIMARY KEY,
+        owner         TEXT NOT NULL,
+        category      TEXT NOT NULL CHECK (category IN ('Retirement', 'Non-Retirement', 'Education')),
+        tax_treatment TEXT NOT NULL DEFAULT 'TAXABLE' CHECK (tax_treatment IN ('PRE_TAX', 'TAX_FREE', 'TAXABLE')),
+        name          TEXT NOT NULL,
+        notes         TEXT,
+        created_at    TEXT NOT NULL
+      )`);
+      db.run('INSERT INTO accounts_new SELECT id, owner, category, tax_treatment, name, notes, created_at FROM accounts');
+      db.run('DROP TABLE accounts');
+      db.run('ALTER TABLE accounts_new RENAME TO accounts');
+      db.run('COMMIT');
+    } catch (e) {
+      db.run('ROLLBACK');
+      throw e;
+    } finally {
+      db.run('PRAGMA foreign_keys = ON;');
+    }
+  }
   return db;
 }
 
@@ -336,6 +362,25 @@ export function deleteTransactions(db: Database, ids: readonly number[]): number
   }
   st.free();
   return n;
+}
+
+export function renameOwnerInDb(db: Database, oldName: string, newName: string): void {
+  const from = oldName.trim();
+  const to = newName.trim();
+  if (!from || !to || from === to) return;
+  db.run('BEGIN');
+  try {
+    const st1 = db.prepare('UPDATE accounts SET owner = ? WHERE owner = ?');
+    st1.run([to, from]);
+    st1.free();
+    const st2 = db.prepare('UPDATE valuation_snapshots SET owner = ? WHERE owner = ?');
+    st2.run([to, from]);
+    st2.free();
+    db.run('COMMIT');
+  } catch (e) {
+    db.run('ROLLBACK');
+    throw e;
+  }
 }
 
 export function clearAll(db: Database): void {

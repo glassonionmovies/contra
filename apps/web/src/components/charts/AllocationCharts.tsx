@@ -1,6 +1,6 @@
 /**
  * components/charts/AllocationCharts.tsx — Asset Allocation donut (Equities vs Cash + category
- * breakdown) and Household Allocation horizontal stacked bars (Mudit / Aditi / Arth (16)).
+ * breakdown) and Household Allocation horizontal stacked bars (dynamic household members).
  */
 import { useMemo } from 'react';
 import { CATEGORIES, categoryBreakdown, ownerBreakdown, summarize } from '@contra/core';
@@ -84,8 +84,8 @@ function Row({ color, label, value, share, neg }: { color: string; label: string
 }
 
 export function HouseholdBars() {
-  const { model, filter } = useContra();
-  const owners = useMemo(() => ownerBreakdown(model, filter), [model, filter]);
+  const { model, filter, owners: configuredOwners } = useContra();
+  const owners = useMemo(() => ownerBreakdown(model, filter, configuredOwners), [model, filter, configuredOwners]);
   const max = Math.max(...owners.map((o) => Math.max(o.net, 0)), 1);
   const total = owners.reduce((t, o) => t + Math.max(o.net, 0), 0);
   const empty = owners.every((o) => o.net === 0 && o.equities === 0);

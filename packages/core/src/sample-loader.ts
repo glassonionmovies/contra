@@ -19,7 +19,6 @@ import {
 } from './parsers';
 import {
   CATEGORIES,
-  OWNERS,
   inferTaxTreatment,
   type Account,
   type Category,
@@ -70,7 +69,7 @@ export function buildSampleDataset(
     const owner = str(r, 'owner') as Owner;
     const category = str(r, 'category') as Category;
     const name = str(r, 'account_name');
-    if (!(OWNERS as readonly string[]).includes(owner)) return void errors.push(`${label}: unknown owner "${owner}"`);
+    if (!owner) return void errors.push(`${label}: missing owner`);
     if (!(CATEGORIES as readonly string[]).includes(category))
       return void errors.push(`${label}: unknown category "${category}"`);
     if (!name) return void errors.push(`${label}: missing account_name`);

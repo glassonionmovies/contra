@@ -19,6 +19,8 @@ export interface MasterPromptOptions {
   accounts: readonly AccountWatermark[];
   /** Current date in Contra (YYYY-MM-DD). */
   asOfDate: string;
+  /** Configured household members (from Settings + accounts). */
+  owners?: readonly string[];
   /** Optional owner focus (omit or empty for any/multi-owner). */
   owner?: Owner | '';
   /** Optional brokerage hint (e.g. "Fidelity", "Webull", "Robinhood", "Merrill", "Vanguard"). */
@@ -103,7 +105,7 @@ export function buildTransactionPrompt(
         ]
       : [
           'Extract ALL transactions from the attached file(s).',
-          'Use a short, consistent, PII-free account label in account_id (e.g. "Robinhood Brokerage", "Mudit 401(k)") — never an account number. Contra will let you map or create accounts on paste.',
+          'Use a short, consistent, PII-free account label in account_id (e.g. "Robinhood Brokerage", "Primary 401(k)") — never an account number. Contra will let you map or create accounts on paste.',
         ];
 
   const exampleAcct = target?.id ?? accountsWithWatermarks[0]?.id ?? 'robinhood-brokerage';
@@ -163,7 +165,7 @@ export function buildHoldingsPrompt(
           ...accounts.map((a) => `- ${a.id} (${a.name} · ${a.owner} · ${a.category})`),
         ]
       : [
-          'No accounts are configured in Contra yet. Use a short, consistent, PII-free account label in account_id (e.g. "Robinhood Brokerage", "Mudit 401(k)") — never an account number. Contra will let you map or create accounts on paste.',
+          'No accounts are configured in Contra yet. Use a short, consistent, PII-free account label in account_id (e.g. "Robinhood Brokerage", "Primary 401(k)") — never an account number. Contra will let you map or create accounts on paste.',
         ];
 
   const exampleAcct = target?.id ?? accounts[0]?.id ?? 'robinhood-brokerage';
@@ -213,7 +215,8 @@ export function buildHoldingsSeedPrompt(owner: Owner, accountName: string, categ
  * against reported brokerage totals, and returns step-by-step Contra paste instructions + CSVs.
  */
 export function buildMasterIngestPrompt(opts: MasterPromptOptions): string {
-  const { accounts, asOfDate, owner, provider, expectedTotals } = opts;
+  const { accounts, asOfDate, owners, owner, provider, expectedTotals } = opts;
+  const householdOwners = [...new Set([...(owners ?? []), ...accounts.map((a) => a.owner)].filter(Boolean))];
 
   const focusLines: string[] = [];
   if (owner) focusLines.push(`- Target owner: ${owner}`);
@@ -242,17 +245,17 @@ export function buildMasterIngestPrompt(opts: MasterPromptOptions): string {
     '',
     '## 1. Current Contra Context',
     `- Today / As-Of Date: ${asOfDate}`,
-    '- Household owners: Mudit, Aditi, Arth (minor, age 16).',
+    `- Household members: ${householdOwners.length > 0 ? householdOwners.join(', ') : '(configure your household members in Settings)'}.`,
     '- Categories & Tax Tags:',
     '  - Non-Retirement → TAXABLE (Individual / Joint / TOD brokerage)',
     '  - Retirement → PRE_TAX (401k, Traditional/Rollover/SEP IRA, BrokerageLink) OR TAX_FREE (Roth IRA)',
     '  - Education → TAX_FREE (529 Plan) OR TAXABLE (UTMA / Custodial)',
-    '- Existing Contra accounts (reuse an exact account_id below ONLY if the attached file belongs to that same account; otherwise propose a new kebab-case slug like "aditi-webull-brokerage"):',
+    '- Existing Contra accounts (reuse an exact account_id below ONLY if the attached file belongs to that same account; otherwise propose a new kebab-case slug like "partner-webull-brokerage"):',
     ...existingAcctLines,
     ...(focusLines.length > 0 ? ['', '## 2. Specific Context for This Upload', ...focusLines] : []),
     '',
     '## 3. Strict Zero-PII & Data Integrity Rules',
-    '- **STRICTLY ZERO PII:** NEVER output account numbers, last-4 digits, SSNs, addresses, emails, phone numbers, or institution login info in any table, CSV, or note. Map raw account numbers to clean PII-free slugs (e.g. `aditi-fidelity-individual`).',
+    '- **STRICTLY ZERO PII:** NEVER output account numbers, last-4 digits, SSNs, addresses, emails, phone numbers, or institution login info in any table, CSV, or note. Map raw account numbers to clean PII-free slugs (e.g. `partner-fidelity-individual`).',
     '- **Never fabricate history or guess missing numbers:** Only use values present in the attached files/screenshots. Flag anything missing clearly.',
     '- **Combine summary + granular tax-lot files without double-counting:**',
     '  - If I provide BOTH a summary Positions export AND per-ticker Tax Lot CSVs (e.g. Fidelity `Portfolio_Positions` + `VTI_Tax_Lots`, `QQQ_Tax_Lots`, `FSKAX_Tax_Lots`), use the granular tax-lot rows for those tickers (keeping every lot’s exact `acquired_date` and `cost_basis_per_share` for Short/Long-Term & TLH) and use the summary Positions file for the remaining tickers.',

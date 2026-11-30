@@ -5,7 +5,6 @@
  */
 import { useMemo, useState } from 'react';
 import {
-  OWNERS,
   buildMasterIngestPrompt,
   summarizeAccounts,
   type AccountWatermark,
@@ -18,7 +17,7 @@ import { Badge, Button, CopyButton, Field } from '../ui';
 const PROVIDERS = ['', 'Fidelity', 'Webull', 'Robinhood', 'Merrill', 'Vanguard'] as const;
 
 export function MasterPromptTab() {
-  const { model, data, asOf, notify } = useContra();
+  const { model, data, owners, asOf, notify } = useContra();
   const [owner, setOwner] = useState<Owner | ''>('');
   const [provider, setProvider] = useState<string>('');
   const [expectedTotals, setExpectedTotals] = useState('');
@@ -42,11 +41,12 @@ export function MasterPromptTab() {
       buildMasterIngestPrompt({
         accounts: accountsWithWatermarks,
         asOfDate: asOf,
+        owners,
         owner,
         provider,
         expectedTotals,
       }),
-    [accountsWithWatermarks, asOf, owner, provider, expectedTotals],
+    [accountsWithWatermarks, asOf, owners, owner, provider, expectedTotals],
   );
 
   return (
@@ -76,7 +76,7 @@ export function MasterPromptTab() {
         <Field label="Family member (optional)">
           <select className="input" value={owner} onChange={(e) => setOwner(e.target.value as Owner | '')}>
             <option value="">Any / Multi-owner</option>
-            {OWNERS.map((o) => (
+            {owners.map((o) => (
               <option key={o} value={o}>
                 {ownerLabel(o)}
               </option>

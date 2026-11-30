@@ -9,18 +9,18 @@ const model = computePortfolio(seed.accounts, seed.transactions, seed.prices, se
 const ALL = { owner: 'ALL', category: 'ALL' } as const;
 
 describe('seed dataset', () => {
-  it('has Mudit ×4, Aditi ×4, Arth ×2 accounts and a clean ledger', () => {
+  it('has Alex ×4, Maya ×4, Sam ×2 accounts and a clean ledger', () => {
     const by = (o: string) => seed.accounts.filter((a) => a.owner === o).length;
-    expect([by('Mudit'), by('Aditi'), by('Arth')]).toEqual([4, 4, 2]);
+    expect([by('Alex'), by('Maya'), by('Sam')]).toEqual([4, 4, 2]);
     expect(model.state.warnings).toEqual([]);
     expect(seed.transactions.length).toBe(SEED_TRANSACTIONS_RAW.length);
     expect(new Set(seed.transactions.map((t) => t.tx_fingerprint)).size).toBe(seed.transactions.length);
   });
 
-  it('shows a margin debit on Mudit brokerage that reduces net value', () => {
-    const cash = model.state.cashByAccount['mudit-brokerage'];
+  it('shows a margin debit on Alex brokerage that reduces net value', () => {
+    const cash = model.state.cashByAccount['alex-brokerage'];
     expect(cash).toBeLessThan(0);
-    const s = summarize(model, { owner: 'Mudit', category: 'Non-Retirement' });
+    const s = summarize(model, { owner: 'Alex', category: 'Non-Retirement' });
     expect(s.margin_debit).toBeCloseTo(-cash, 2);
     expect(s.net_value).toBeCloseTo(s.equities + cash, 2);
   });
@@ -34,28 +34,28 @@ describe('seed dataset', () => {
     expect(s.wash_disallowed).toBeCloseTo(-1184, 2);
   });
 
-  it('has TLH candidates including a harvest-date wash risk (Arth TSLA buy) and PYPL/INTC', () => {
+  it('has TLH candidates including a harvest-date wash risk (Sam TSLA buy) and PYPL/INTC', () => {
     const tickers = model.tlhCandidates.map((l) => l.ticker);
     expect(tickers).toEqual(expect.arrayContaining(['TSLA', 'INTC', 'PYPL', 'AMZN']));
     const tsla = model.tlhCandidates.find((l) => l.ticker === 'TSLA')!;
     expect(tsla.wash).toMatchObject({ window: 'HARVEST_DATE', clear_date: '2026-12-13' });
-    expect(tsla.wash!.replacements[0].owner).toBe('Arth');
+    expect(tsla.wash!.replacements[0].owner).toBe('Sam');
   });
 
-  it('has a realized cross-account wash sale (Mudit AMZN loss ← Aditi AMZN buy)', () => {
+  it('has a realized cross-account wash sale (Alex AMZN loss ← Maya AMZN buy)', () => {
     const f = model.washFlags.find((x) => x.kind === 'REALIZED')!;
-    expect(f).toMatchObject({ ticker: 'AMZN', account_id: 'mudit-brokerage', ref_date: '2026-10-22' });
+    expect(f).toMatchObject({ ticker: 'AMZN', account_id: 'alex-brokerage', ref_date: '2026-10-22' });
     expect(f.loss).toBeCloseTo(-1184, 2);
-    expect(f.replacements[0]).toMatchObject({ owner: 'Aditi', tx_date: '2026-11-05' });
+    expect(f.replacements[0]).toMatchObject({ owner: 'Maya', tx_date: '2026-11-05' });
   });
 
   it('has 4 historical snapshot dates derived from ledger replay, never from thin air', () => {
     expect(new Set(seed.snapshots.map((s) => s.snap_date)).size).toBe(4);
     expect(seed.snapshots.length).toBe(4 * 8); // 8 owner/category combos
     const sep = seed.snapshots.filter((s) => s.snap_date === '2026-09-30');
-    const mudBrk = sep.find((s) => s.owner === 'Mudit' && s.category === 'Non-Retirement')!;
+    const alexBrk = sep.find((s) => s.owner === 'Alex' && s.category === 'Non-Retirement')!;
     const asOfSep = computePortfolio(seed.accounts, seed.transactions, seed.prices, '2026-09-30');
-    expect(mudBrk.cash + mudBrk.equities).toBeCloseTo(summarize(asOfSep, { owner: 'Mudit', category: 'Non-Retirement' }).net_value, 2);
+    expect(alexBrk.cash + alexBrk.equities).toBeCloseTo(summarize(asOfSep, { owner: 'Alex', category: 'Non-Retirement' }).net_value, 2);
   });
 
   it('is idempotent on re-ingest', () => {

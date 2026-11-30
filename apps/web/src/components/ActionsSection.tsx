@@ -689,7 +689,7 @@ export function ActionsSection({ onOpenIngest, onOpenTax }: { onOpenIngest: () =
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200 bg-amber-50/70 px-4 py-3">
             <div>
               <h3 className="text-sm font-bold text-amber-900">Wash-Sale Alerts ({items.counts.washFlags})</h3>
-              <p className="mt-0.5 text-xs text-amber-800">30-day cross-account wash-sale flags across Mudit, Aditi, and Arth.</p>
+              <p className="mt-0.5 text-xs text-amber-800">30-day cross-account wash-sale flags across all household accounts.</p>
             </div>
             <Button size="sm" variant="secondary" onClick={onOpenTax}>View Tax Harvesting</Button>
           </div>

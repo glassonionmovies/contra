@@ -19,6 +19,7 @@ import { TaxSection } from './components/TaxSection';
 import { Badge, Button, Tabs } from './components/ui';
 import { SettingsModal } from './components/SettingsModal';
 import { VaultModal } from './components/VaultModal';
+import { WelcomeModal, isWelcomeDismissed } from './components/WelcomeModal';
 import { LogoMark } from './components/icons';
 import { summarize, summarizeEquities } from '@contra/core';
 
@@ -67,6 +68,7 @@ function Dashboard() {
   const [ingest, setIngest] = useState(false);
   const [vault, setVault] = useState(false);
   const [settings, setSettings] = useState(false);
+  const [help, setHelp] = useState(() => !isWelcomeDismissed());
   const [tab, setTab] = useState<'accounts' | 'equities' | 'flow' | 'tax' | 'actions'>('accounts');
   const tlh = summarize(model, filter).tlh_count;
   const equityCount = summarizeEquities(model, filter).length;
@@ -75,7 +77,12 @@ function Dashboard() {
 
   return (
     <div className="min-h-dvh pb-16">
-      <Header onIngest={() => setIngest(true)} onVault={() => setVault(true)} onSettings={() => setSettings(true)} />
+      <Header
+        onIngest={() => setIngest(true)}
+        onVault={() => setVault(true)}
+        onSettings={() => setSettings(true)}
+        onHelp={() => setHelp(true)}
+      />
       <main className="mx-auto max-w-[1320px] space-y-5 px-4 py-5 sm:px-6">
         <div className="md:hidden"><StatusBadges /></div>
         {empty ? (
@@ -127,6 +134,12 @@ function Dashboard() {
       <IngestModal open={ingest} onClose={() => setIngest(false)} />
       <VaultModal open={vault} onClose={() => setVault(false)} />
       <SettingsModal open={settings} onClose={() => setSettings(false)} />
+      <WelcomeModal
+        open={help}
+        onClose={() => setHelp(false)}
+        onOpenSettings={() => setSettings(true)}
+        onOpenIngest={() => setIngest(true)}
+      />
     </div>
   );
 }

@@ -288,8 +288,38 @@ export interface OwnerSlice {
   byCategory: Record<Category, number>;
 }
 
-export function ownerBreakdown(model: PortfolioModel, f: Filter): OwnerSlice[] {
-  return OWNERS.filter((o) => f.owner === 'ALL' || f.owner === o).map((owner) => {
+/** Collects distinct household owners preserving configured order first, then any account owners. */
+export function deriveOwners(
+  accounts: readonly Pick<Account, 'owner'>[],
+  configured: readonly string[] = [],
+): Owner[] {
+  const seen = new Set<string>();
+  const out: Owner[] = [];
+  for (const o of configured) {
+    const t = o.trim();
+    if (t && !seen.has(t)) {
+      seen.add(t);
+      out.push(t);
+    }
+  }
+  for (const a of accounts) {
+    const t = a.owner.trim();
+    if (t && !seen.has(t)) {
+      seen.add(t);
+      out.push(t);
+    }
+  }
+  return out;
+}
+
+export function ownerBreakdown(
+  model: PortfolioModel,
+  f: Filter,
+  configuredOwners: readonly string[] = [],
+): OwnerSlice[] {
+  const owners = deriveOwners(model.accounts, configuredOwners);
+  const list = owners.length > 0 ? owners : [...OWNERS];
+  return list.filter((o) => f.owner === 'ALL' || f.owner === o).map((owner) => {
     const byCategory = {} as Record<Category, number>;
     for (const category of CATEGORIES) byCategory[category] = summarize(model, { owner, category }).net_value;
     const s = summarize(model, { owner, category: f.category });
@@ -300,7 +330,8 @@ export function ownerBreakdown(model: PortfolioModel, f: Filter): OwnerSlice[] {
 /** One snapshot row per (owner, category) that has at least one account. */
 export function buildSnapshots(model: PortfolioModel, snapDate: string): ValuationSnapshot[] {
   const out: ValuationSnapshot[] = [];
-  for (const owner of OWNERS) {
+  const owners = deriveOwners(model.accounts);
+  for (const owner of owners) {
     for (const category of CATEGORIES) {
       if (!model.accounts.some((a) => a.owner === owner && a.category === category)) continue;
       const s = summarize(model, { owner, category });
@@ -600,7 +631,7 @@ export function buildTaxableLotsCsv(model: PortfolioModel, filter: Filter = ALL_
     '# - The standard RFC-4180 CSV table starts immediately after "# --- DATA START ---".',
     '# - Each row is one open tax lot (remaining_shares > 0) in a taxable account, sorted with the largest unrealized losses first.',
     '# - holding_term is SHORT (<= 365 days) or LONG (> 365 days); days_to_long_term shows days remaining until a SHORT lot becomes LONG (0 if already LONG).',
-    '# - wash_sale_risk=YES means a household account (Mudit, Aditi, or Arth — including IRAs/401ks) bought or DRIP\'d the same ticker within +-30 days.',
+    `# - wash_sale_risk=YES means a household account (${deriveOwners(model.accounts).join(', ') || 'any household member'} — including IRAs/401ks) bought or DRIP'd the same ticker within +-30 days.`,
     '# - account_cash_or_margin is that account\'s cash (+) or margin debit (-) balance in USD.',
     '#',
     `# HOUSEHOLD TAXABLE SUMMARY (As of ${model.asOf} | Tax Year ${year} | Filter: ${filterLabel}):`,

@@ -6,8 +6,10 @@
  * `LotDisposal`, `WashSaleFlag` and cash balances are DERIVED by replaying the ledger.
  */
 
-export const OWNERS = ['Mudit', 'Aditi', 'Arth'] as const;
-export type Owner = (typeof OWNERS)[number];
+export const DEFAULT_OWNERS = ['Alex', 'Maya', 'Sam'] as const;
+/** @deprecated Prefer dynamic household members configured in Settings; kept as default fallback. */
+export const OWNERS: readonly string[] = DEFAULT_OWNERS;
+export type Owner = string;
 
 export const CATEGORIES = ['Retirement', 'Non-Retirement', 'Education'] as const;
 export type Category = (typeof CATEGORIES)[number];

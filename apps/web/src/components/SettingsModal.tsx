@@ -7,7 +7,6 @@
 import { useMemo, useState } from 'react';
 import {
   CATEGORIES,
-  OWNERS,
   TAX_TREATMENTS,
   inferTaxTreatment,
   slugify,
@@ -22,6 +21,149 @@ import { ownerLabel, TAX_LABEL } from '../lib/labels';
 import { AUTO_REFRESH_OPTIONS, getFinnhubKey } from '../lib/price-fetcher';
 import { Badge, Button, Field, Modal } from './ui';
 
+function HouseholdMembersSection() {
+  const { owners, data, actions, notify } = useContra();
+  const [newMember, setNewMember] = useState('');
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
+
+  const acctCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const a of data.accounts) m.set(a.owner, (m.get(a.owner) ?? 0) + 1);
+    return m;
+  }, [data.accounts]);
+
+  return (
+    <section className="space-y-3 rounded-xl border border-line bg-white p-4">
+      <div>
+        <h3 className="text-sm font-bold text-ink">Household Members</h3>
+        <p className="mt-0.5 text-xs text-muted">
+          Customize who owns accounts in your household (e.g. yourself, partner, kids). Renaming a member updates all their accounts &amp; snapshots automatically.
+        </p>
+      </div>
+      <div className="space-y-2">
+        {owners.map((m) => {
+          const count = acctCounts.get(m) ?? 0;
+          const isEditing = editing === m;
+          return (
+            <div key={m} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-slate-50/70 px-3 py-2 text-xs">
+              {isEditing ? (
+                <div className="flex flex-1 flex-wrap items-center gap-2">
+                  <input
+                    className="input max-w-xs py-1 text-xs"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    autoFocus
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setEditing(null);
+                      if (e.key === 'Enter' && draft.trim()) {
+                        try {
+                          actions.renameOwner(m, draft.trim());
+                          notify(`Renamed "${m}" → "${draft.trim()}"`);
+                          setEditing(null);
+                        } catch (err) {
+                          notify((err as Error).message, 'err');
+                        }
+                      }
+                    }}
+                  />
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={!draft.trim()}
+                    onClick={() => {
+                      try {
+                        actions.renameOwner(m, draft.trim());
+                        notify(`Renamed "${m}" → "${draft.trim()}"`);
+                        setEditing(null);
+                      } catch (err) {
+                        notify((err as Error).message, 'err');
+                      }
+                    }}
+                  >
+                    Save
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-ink">{m}</span>
+                    <Badge tone="gray">{count} account{count === 1 ? '' : 's'}</Badge>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setEditing(m);
+                        setDraft(m);
+                      }}
+                    >
+                      Rename
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={count > 0 || owners.length <= 1}
+                      title={count > 0 ? 'Reassign or delete accounts owned by this member first' : owners.length <= 1 ? 'Keep at least one member' : `Remove ${m}`}
+                      onClick={() => {
+                        try {
+                          actions.removeOwner(m);
+                          notify(`Removed "${m}"`);
+                        } catch (err) {
+                          notify((err as Error).message, 'err');
+                        }
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <input
+          className="input max-w-xs py-1.5 text-xs"
+          placeholder="Add member (e.g. Alex, Partner, Child)"
+          value={newMember}
+          onChange={(e) => setNewMember(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && newMember.trim()) {
+              try {
+                actions.addOwner(newMember.trim());
+                notify(`Added "${newMember.trim()}" to Household Members`);
+                setNewMember('');
+              } catch (err) {
+                notify((err as Error).message, 'err');
+              }
+            }
+          }}
+        />
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={!newMember.trim()}
+          onClick={() => {
+            try {
+              actions.addOwner(newMember.trim());
+              notify(`Added "${newMember.trim()}" to Household Members`);
+              setNewMember('');
+            } catch (err) {
+              notify((err as Error).message, 'err');
+            }
+          }}
+        >
+          Add Member
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 function AccountRow({
   account,
   txCount,
@@ -31,7 +173,7 @@ function AccountRow({
   txCount: number;
   takenIds: ReadonlySet<string>;
 }) {
-  const { actions, notify } = useContra();
+  const { owners, actions, notify } = useContra();
   const [name, setName] = useState(account.name);
   const [key, setKey] = useState(account.id);
   const [owner, setOwner] = useState<Owner>(account.owner);
@@ -82,7 +224,7 @@ function AccountRow({
         </Field>
         <Field label="Owner">
           <select className="input py-1.5 text-xs" value={owner} onChange={(e) => setOwner(e.target.value as Owner)}>
-            {OWNERS.map((o) => <option key={o} value={o}>{ownerLabel(o)}</option>)}
+            {owners.map((o) => <option key={o} value={o}>{ownerLabel(o)}</option>)}
           </select>
         </Field>
         <Field label="Category">
@@ -156,10 +298,10 @@ function AccountRow({
 }
 
 export function SettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { data, actions, notify, priceRefresh } = useContra();
+  const { data, owners, actions, notify, priceRefresh } = useContra();
   const [newName, setNewName] = useState('');
   const [newKey, setNewKey] = useState('');
-  const [newOwner, setNewOwner] = useState<Owner>('Mudit');
+  const [newOwner, setNewOwner] = useState<Owner>(() => owners[0] ?? 'Primary');
   const [newCat, setNewCat] = useState<Category>('Non-Retirement');
   const [newTax, setNewTax] = useState<TaxTreatment>('TAXABLE');
   const [finnhubKey, setFinnhubKeyState] = useState(() => data.settings.finnhub_api_key ?? getFinnhubKey());
@@ -190,10 +332,12 @@ export function SettingsModal({ open, onClose }: { open: boolean; onClose: () =>
       open={open}
       onClose={onClose}
       wide
-      title="Settings — Accounts"
-      subtitle="Rename accounts or change their key (id) so a new brokerage export with the same name can be ingested separately without merging."
+      title="Settings"
+      subtitle="Manage household members, live price feeds, valuation snapshots, and accounts."
     >
       <div className="space-y-4 p-5">
+        <HouseholdMembersSection />
+
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
           <div>
             <h3 className="text-sm font-bold text-ink">Refresh UI (Keep Current Data)</h3>
@@ -327,7 +471,7 @@ export function SettingsModal({ open, onClose }: { open: boolean; onClose: () =>
                   setNewName(e.target.value);
                   setNewTax(inferTaxTreatment(e.target.value, newCat));
                 }}
-                placeholder="e.g. Mudit Robinhood Joint"
+                placeholder="e.g. Individual Brokerage"
               />
             </Field>
             <Field label="Account Key (optional)" className="lg:col-span-2">
@@ -341,8 +485,8 @@ export function SettingsModal({ open, onClose }: { open: boolean; onClose: () =>
               {newKeyConflict && <p className="mt-1 text-[11px] text-neg">Key “{cleanNewKey}” already exists.</p>}
             </Field>
             <Field label="Owner">
-              <select className="input py-1.5 text-xs" value={newOwner} onChange={(e) => setNewOwner(e.target.value as Owner)}>
-                {OWNERS.map((o) => <option key={o} value={o}>{ownerLabel(o)}</option>)}
+              <select className="input py-1.5 text-xs" value={owners.includes(newOwner) ? newOwner : (owners[0] ?? 'Primary')} onChange={(e) => setNewOwner(e.target.value as Owner)}>
+                {owners.map((o) => <option key={o} value={o}>{ownerLabel(o)}</option>)}
               </select>
             </Field>
             <Field label="Category">
@@ -372,7 +516,7 @@ export function SettingsModal({ open, onClose }: { open: boolean; onClose: () =>
                   const id = actions.addAccount({
                     id: cleanNewKey,
                     name: newName.trim(),
-                    owner: newOwner,
+                    owner: owners.includes(newOwner) ? newOwner : (owners[0] ?? 'Primary'),
                     category: newCat,
                     tax_treatment: newTax,
                   });
